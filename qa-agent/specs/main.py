@@ -455,7 +455,12 @@ def _verify_central_token_with_keycloak(
     """Ask the trusted issuer to validate a bearer token before open dev access."""
     request = urllib.request.Request(
         f"{issuer.rstrip('/')}/protocol/openid-connect/userinfo",
-        headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json",
+            # Keycloak's WAF blocks urllib's default Python User-Agent.
+            "User-Agent": "am-platform-security/1.0",
+        },
         method="GET",
     )
     try:
