@@ -6,6 +6,7 @@ on:
     paths:
       - "qa-agent/**"
       - "qa-portal-ui/**"
+      - ".dockerignore"
       - "pyproject.toml"
       - "package.json"
       - "docker/**"
@@ -107,6 +108,8 @@ jobs:
             --dart-define=KEYCLOAK_CLIENT_ID=am-qa-portal-client \
             --no-wasm-dry-run
           test -f build/web/index.html
+          test -s build/web/flutter_bootstrap.js
+          test -s build/web/main.dart.js
           echo "built=true" >> "$GITHUB_OUTPUT"
           du -sh build/web
 
