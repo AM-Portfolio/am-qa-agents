@@ -25,8 +25,7 @@ class OperatorShell extends StatelessWidget {
   ];
 
   static List<SidebarItem> get _items => [
-        for (final d in _nav)
-          SidebarItem(title: d.$2, icon: d.$3, route: d.$1),
+        for (final d in _nav) SidebarItem(title: d.$2, icon: d.$3, route: d.$1),
       ];
 
   String _activeTitle(String location) {
@@ -132,7 +131,7 @@ class OperatorShell extends StatelessWidget {
               label: const Text('Sign In as Operator'),
               onPressed: () {
                 Navigator.pop(ctx);
-                getIt<QaAuthService>().redirectToKeycloak(state: '/ui-flows');
+                getIt<QaAuthService>().redirectToCentralLogin();
               },
             ),
           ],
@@ -154,7 +153,8 @@ class OperatorShell extends StatelessWidget {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: CircleAvatar(
-                  backgroundColor: Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.2),
+                  backgroundColor:
+                      Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.2),
                   child: Text(
                     () {
                       final name =
@@ -187,7 +187,8 @@ class OperatorShell extends StatelessWidget {
             },
             child: const Text('Sign Out'),
           ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
         ],
       ),
     );
@@ -217,15 +218,13 @@ class OperatorShell extends StatelessWidget {
                       userName: isLoggedOut
                           ? null
                           : (op['display_name']?.toString() ?? 'Operator'),
-                      userEmail: isLoggedOut
-                          ? 'Signed out'
-                          : op['email']?.toString(),
+                      userEmail:
+                          isLoggedOut ? 'Signed out' : op['email']?.toString(),
                       onThemeToggle: () =>
                           context.read<ThemeCubit>().toggleTheme(),
                       onProfileTap: () => _showProfile(context, shell),
-                      onLogout: isLoggedOut
-                          ? null
-                          : () => _handleLogout(context),
+                      onLogout:
+                          isLoggedOut ? null : () => _handleLogout(context),
                       onNavigate: (title) => _onNavigate(context, title),
                     );
                   },
@@ -247,7 +246,7 @@ class OperatorShell extends StatelessWidget {
                             return ExecuteBar(
                               apiOk: shell.apiOk && shell.k6Ok != false,
                               apiMessage: shell.k6Ok == false
-                                   ? 'k6 missing'
+                                  ? 'k6 missing'
                                   : shell.message,
                               onClearCache: () =>
                                   context.read<_ShellCubit>().clearCache(),
@@ -257,11 +256,13 @@ class OperatorShell extends StatelessWidget {
                         BlocBuilder<_ShellCubit, _ShellState>(
                           builder: (context, shell) {
                             final auth = getIt<QaAuthService>();
-                            final isAuth = auth.isAuthenticated && auth.currentUser != null;
+                            final isAuth = auth.isAuthenticated &&
+                                auth.currentUser != null;
                             if (isAuth) return const SizedBox.shrink();
 
                             return Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 20, vertical: 10),
                               decoration: const BoxDecoration(
                                 color: Color(0xFF1E293B),
                                 border: Border(
@@ -271,11 +272,12 @@ class OperatorShell extends StatelessWidget {
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.shield_outlined, color: Color(0xFF38BDF8), size: 20),
+                                  const Icon(Icons.shield_outlined,
+                                      color: Color(0xFF38BDF8), size: 20),
                                   const SizedBox(width: 12),
                                   const Expanded(
                                     child: Text(
-                                      'You are browsing as Guest. Sign in with your AM account to access QA operator controls.',
+                                      'You are browsing as Guest. Sign in with AM Apps Dev to access QA operator controls.',
                                       style: TextStyle(
                                         color: Color(0xFFCBD5E1),
                                         fontSize: 13,
@@ -286,15 +288,19 @@ class OperatorShell extends StatelessWidget {
                                     style: FilledButton.styleFrom(
                                       backgroundColor: const Color(0xFF38BDF8),
                                       foregroundColor: const Color(0xFF0F172A),
-                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 16, vertical: 8),
                                     ),
-                                    icon: const Icon(Icons.login_rounded, size: 16),
+                                    icon: const Icon(Icons.login_rounded,
+                                        size: 16),
                                     label: const Text(
-                                      'Sign In with AM Account',
-                                      style: TextStyle(fontWeight: FontWeight.bold),
+                                      'Sign In with AM Apps Dev',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.bold),
                                     ),
                                     onPressed: () {
-                                      getIt<QaAuthService>().redirectToKeycloak(state: '/ui-flows');
+                                      getIt<QaAuthService>()
+                                          .redirectToCentralLogin();
                                     },
                                   ),
                                 ],
@@ -396,7 +402,9 @@ class _ShellCubit extends Cubit<_ShellState> {
       try {
         final res = await _dio.get<dynamic>('/api/platform/health');
         data = asMap(res.data);
-        op ??= data['operator'] is Map ? Map<String, dynamic>.from(data['operator'] as Map) : null;
+        op ??= data['operator'] is Map
+            ? Map<String, dynamic>.from(data['operator'] as Map)
+            : null;
       } catch (_) {}
 
       emit(
@@ -409,7 +417,8 @@ class _ShellCubit extends Cubit<_ShellState> {
                   ? (data['minio'] as Map)['console_url']?.toString()
                   : null),
           operator: op,
-          message: data['k6_binary'] == true ? null : 'k6 binary missing on agent',
+          message:
+              data['k6_binary'] == true ? null : 'k6 binary missing on agent',
           isLoggedOut: !isAuth && op == null,
         ),
       );

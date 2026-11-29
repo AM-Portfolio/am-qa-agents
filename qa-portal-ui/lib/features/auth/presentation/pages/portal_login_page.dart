@@ -26,7 +26,15 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
 
   void _checkExistingSession() {
     final auth = GetIt.instance<QaAuthService>();
-    if (auth.isAuthenticated) {
+    if (Uri.base.queryParameters['qa_sso'] == '1') {
+      // AM Apps Dev has completed login and returned here. Clear any stale QA
+      // session, then broker the same browser SSO session into the QA realm.
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        await auth.logout();
+        if (mounted) await _startQaRealmSignIn();
+      });
+    } else if (auth.isAuthenticated) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           context.go(AppRoutes.uiFlows);
@@ -40,6 +48,12 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
       _isLoading = true;
       _loginError = null;
     });
+    final auth = GetIt.instance<QaAuthService>();
+    auth.redirectToCentralLogin();
+  }
+
+  Future<void> _startQaRealmSignIn() async {
+    if (mounted) setState(() => _isLoading = true);
     final auth = GetIt.instance<QaAuthService>();
     try {
       await auth.redirectToKeycloak(state: AppRoutes.uiFlows);
@@ -211,7 +225,8 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                     ],
 
                     ElevatedButton(
-                      onPressed: _isLoading ? null : () => unawaited(_handleSignIn()),
+                      onPressed:
+                          _isLoading ? null : () => unawaited(_handleSignIn()),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF38BDF8),
                         foregroundColor: const Color(0xFF0F172A),
@@ -237,7 +252,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                                 Icon(Icons.login_rounded, size: 20),
                                 SizedBox(width: 10),
                                 Text(
-                                  'Sign In with AM Account',
+                                  'Sign In with AM Apps Dev',
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,
@@ -250,7 +265,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                     const SizedBox(height: 20),
 
                     const Text(
-                      'Sign in with your AM account. Your secure session is created in the QA portal realm.',
+                      'Sign in to AM Apps Dev first. You will return here, and your account will be registered in the QA realm.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Color(0xFF64748B),
