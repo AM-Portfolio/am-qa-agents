@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import urllib.error
+import urllib.request
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -447,6 +449,31 @@ def _purge_expired_handoffs(now: float) -> None:
         _CENTRAL_HANDOFFS.pop(key, None)
 
 
+def _verify_central_token_with_keycloak(
+    access_token: str, issuer: str, token_claims: dict[str, Any]
+) -> dict[str, Any]:
+    """Ask the trusted issuer to validate a bearer token before open dev access."""
+    request = urllib.request.Request(
+        f"{issuer.rstrip('/')}/protocol/openid-connect/userinfo",
+        headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            identity = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise HTTPException(
+            status_code=401,
+            detail="AM access token could not be validated by Keycloak",
+        ) from exc
+
+    if not isinstance(identity, dict) or not identity.get("sub"):
+        raise HTTPException(status_code=401, detail="Invalid AM access token")
+    if identity["sub"] != token_claims.get("sub"):
+        raise HTTPException(status_code=401, detail="AM token identity mismatch")
+    return identity
+
+
 def _build_central_session(access_token: str, state: str) -> dict:
     import time as _time
 
@@ -485,12 +512,19 @@ def _build_central_session(access_token: str, state: str) -> dict:
         for res in claims.get("resource_access", {}).values()
         for r in res.get("roles", [])
     ]
-    if _os.environ.get("QA_PORTAL_ALLOW_ANY_CENTRAL_USER", "").strip().lower() in {
+    allow_any_central_user = _os.environ.get(
+        "QA_PORTAL_ALLOW_ANY_CENTRAL_USER", ""
+    ).strip().lower() in {
         "1",
         "true",
         "yes",
         "on",
-    }:
+    }
+    verified_identity: dict[str, Any] = {}
+    if allow_any_central_user:
+        verified_identity = _verify_central_token_with_keycloak(
+            access_token, str(claims["iss"]), claims
+        )
         # Dev QA portal access is open to any authenticated user from a trusted
         # AM issuer. Keep the frontend's operator gate consistent with the API.
         roles = list(dict.fromkeys([*raw_roles, "access-qa-portal", "qa_operator"]))
@@ -508,9 +542,10 @@ def _build_central_session(access_token: str, state: str) -> dict:
         except ValueError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    email_val = claims.get("email")
+    email_val = verified_identity.get("email") or claims.get("email")
     user = {
-        "username": claims.get("preferred_username")
+        "username": verified_identity.get("preferred_username")
+        or claims.get("preferred_username")
         or claims.get("name")
         or (email_val.split("@")[0] if email_val else claims.get("sub", "qa-operator")),
         "email": email_val,
