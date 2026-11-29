@@ -132,7 +132,7 @@ class OperatorShell extends StatelessWidget {
               label: const Text('Sign In as Operator'),
               onPressed: () {
                 Navigator.pop(ctx);
-                getIt<QaAuthService>().redirectToCentralLogin();
+                getIt<QaAuthService>().redirectToKeycloak(state: '/ui-flows');
               },
             ),
           ],
@@ -275,7 +275,7 @@ class OperatorShell extends StatelessWidget {
                                   const SizedBox(width: 12),
                                   const Expanded(
                                     child: Text(
-                                      'You are browsing as Guest. Sign in with AM Central to access full QA operator controls.',
+                                      'You are browsing as Guest. Sign in with your AM account to access QA operator controls.',
                                       style: TextStyle(
                                         color: Color(0xFFCBD5E1),
                                         fontSize: 13,
@@ -290,11 +290,11 @@ class OperatorShell extends StatelessWidget {
                                     ),
                                     icon: const Icon(Icons.login_rounded, size: 16),
                                     label: const Text(
-                                      'Sign In with AM Central',
+                                      'Sign In with AM Account',
                                       style: TextStyle(fontWeight: FontWeight.bold),
                                     ),
                                     onPressed: () {
-                                      getIt<QaAuthService>().redirectToCentralLogin();
+                                      getIt<QaAuthService>().redirectToKeycloak(state: '/ui-flows');
                                     },
                                   ),
                                 ],

@@ -1,14 +1,12 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/auth/auth_service.dart';
-import '../../../../core/auth/handoff_token.dart';
 import '../../../../core/router/app_router.dart';
 
-/// Dedicated QA Portal Login Page that delegates authentication to AM Central.
+/// QA Portal login through the QA realm's AM Dev identity broker.
 class PortalLoginPage extends StatefulWidget {
   const PortalLoginPage({super.key});
 
@@ -18,7 +16,7 @@ class PortalLoginPage extends StatefulWidget {
 
 class _PortalLoginPageState extends State<PortalLoginPage> {
   bool _isLoading = false;
-  String? _handoffError;
+  String? _loginError;
 
   @override
   void initState() {
@@ -34,63 +32,24 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
           context.go(AppRoutes.uiFlows);
         }
       });
-    } else if (Uri.base.queryParameters['qa_sso'] == '1' ||
-        readCentralHandoffCode() != null ||
-        readCentralHandoffToken() != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_handleCentralHandoff());
-      });
     }
   }
 
-  void _handleSignIn() {
+  Future<void> _handleSignIn() async {
     setState(() {
       _isLoading = true;
-      _handoffError = null;
-    });
-    final auth = GetIt.instance<QaAuthService>();
-    auth.redirectToCentralLogin();
-  }
-
-  Future<void> _handleCentralHandoff() async {
-    setState(() {
-      _isLoading = true;
-      _handoffError = null;
+      _loginError = null;
     });
     final auth = GetIt.instance<QaAuthService>();
     try {
-      final next = await auth.acceptCentralHandoff(state: AppRoutes.uiFlows);
-      if (!mounted) return;
-      context.go(next.startsWith('/') ? next : AppRoutes.uiFlows);
+      await auth.redirectToKeycloak(state: AppRoutes.uiFlows);
     } catch (e) {
       if (!mounted) return;
-      String message =
-          'AM Apps signed you in, but the QA session handoff failed. Sign in again.';
-      if (e is DioException) {
-        final detail = e.response?.data;
-        if (detail is Map && detail['detail'] != null) {
-          message = detail['detail'].toString();
-        }
-      } else {
-        final raw = e.toString();
-        if (raw.contains('Missing AM session')) {
-          message =
-              'AM Apps did not pass a session to the QA portal. Restart AM Apps with QA_API_BASE and try again.';
-        } else if (raw.isNotEmpty) {
-          message = raw.replaceFirst('Exception: ', '');
-        }
-      }
       setState(() {
         _isLoading = false;
-        _handoffError = message;
+        _loginError = e.toString().replaceFirst('Exception: ', '');
       });
     }
-  }
-
-  Future<void> _handleKeycloakSignIn() async {
-    setState(() => _isLoading = true);
-    final auth = GetIt.instance<QaAuthService>();
-    await auth.redirectToKeycloak(state: AppRoutes.uiFlows);
   }
 
   @override
@@ -226,7 +185,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                     ),
                     const SizedBox(height: 32),
 
-                    if (_handoffError != null) ...[
+                    if (_loginError != null) ...[
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(12),
@@ -240,7 +199,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                           ),
                         ),
                         child: Text(
-                          _handoffError!,
+                          _loginError!,
                           style: const TextStyle(
                             color: Color(0xFFFCA5A5),
                             fontSize: 12.5,
@@ -251,9 +210,8 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                       const SizedBox(height: 16),
                     ],
 
-                    // Primary: AM Central. Keycloak is a fallback only.
                     ElevatedButton(
-                      onPressed: _isLoading ? null : _handleSignIn,
+                      onPressed: _isLoading ? null : () => unawaited(_handleSignIn()),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF38BDF8),
                         foregroundColor: const Color(0xFF0F172A),
@@ -279,7 +237,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                                 Icon(Icons.login_rounded, size: 20),
                                 SizedBox(width: 10),
                                 Text(
-                                  'Sign In with AM Central',
+                                  'Sign In with AM Account',
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,
@@ -289,22 +247,10 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                             ),
                     ),
                     const SizedBox(height: 12),
-                    TextButton(
-                      onPressed: _isLoading
-                          ? null
-                          : () => unawaited(_handleKeycloakSignIn()),
-                      child: const Text(
-                        'Use Keycloak directly',
-                        style: TextStyle(
-                          color: Color(0xFF64748B),
-                          fontSize: 12.5,
-                        ),
-                      ),
-                    ),
                     const SizedBox(height: 20),
 
                     const Text(
-                      'Sign in on AM Apps. After authentication you return here with your operator session — no second Keycloak step.',
+                      'Sign in with your AM account. Your secure session is created in the QA portal realm.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Color(0xFF64748B),
