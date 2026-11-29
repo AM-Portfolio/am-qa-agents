@@ -485,18 +485,28 @@ def _build_central_session(access_token: str, state: str) -> dict:
         for res in claims.get("resource_access", {}).values()
         for r in res.get("roles", [])
     ]
-    try:
-        roles = authorize_portal_access(
-            email=claims.get("email"),
-            token_roles=raw_roles,
-            required_roles=QA_PORTAL_ACCESS_ROLES,
-            email_allowlist=parse_email_allowlist(
-                _os.environ.get("QA_PORTAL_ALLOWED_EMAILS", "")
-            ),
-            session_roles_on_allowlist=["access-qa-portal", "qa_operator"],
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if _os.environ.get("QA_PORTAL_ALLOW_ANY_CENTRAL_USER", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        # Dev QA portal access is open to any authenticated user from a trusted
+        # AM issuer. Keep the frontend's operator gate consistent with the API.
+        roles = list(dict.fromkeys([*raw_roles, "access-qa-portal", "qa_operator"]))
+    else:
+        try:
+            roles = authorize_portal_access(
+                email=claims.get("email"),
+                token_roles=raw_roles,
+                required_roles=QA_PORTAL_ACCESS_ROLES,
+                email_allowlist=parse_email_allowlist(
+                    _os.environ.get("QA_PORTAL_ALLOWED_EMAILS", "")
+                ),
+                session_roles_on_allowlist=["access-qa-portal", "qa_operator"],
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     email_val = claims.get("email")
     user = {

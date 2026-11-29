@@ -73,6 +73,8 @@ env:
   KEYCLOAK_QA_CLIENT_ID: "am-qa-portal-client"
   KEYCLOAK_QA_REDIRECT_URI: "https://am-dev.asrax.in/qa/ui/callback"
   CENTRAL_LOGIN_URL: "https://am-dev.asrax.in/login"
+  # Dev QA is open to any successfully authenticated AM Central account.
+  QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "true"
   LOG_LEVEL: INFO
   # Must exist in Temporal cluster (create qa-agent NS before enabling worker)
   TEMPORAL_NAMESPACE: qa-agent
