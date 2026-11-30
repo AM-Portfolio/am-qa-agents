@@ -67,7 +67,8 @@ jobs:
     permissions:
       contents: read
       packages: write
-    # Temporary validation ref; switch to @main after the central pipeline PR merges.
+    # Keep the central pipeline feature ref while PR #91 is being verified.
+    # Switch both refs to @main only after PR #91 merges.
     uses: AM-Portfolio/am-pipelines/.github/workflows/central-build-publish-contabo.yml@feature/central-portal-build-inputs
     with:
       language: "python"
