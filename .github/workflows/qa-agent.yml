@@ -49,5 +49,5 @@ jobs:
       portal_root_path: "/qa"
       portal_keycloak_issuer: "https://auth.asrax.in/realms/am-qa-agents-dev"
       portal_keycloak_client_id: "am-qa-portal-client"
-      contabo_approve: true
+      include_dr: false
     secrets: inherit
