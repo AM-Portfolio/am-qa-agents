@@ -4,7 +4,7 @@ Canonical repo: https://github.com/AM-Portfolio/am-qa-agents
 
 | Package / path | Workflow file | Display name | Image |
 |----------------|---------------|--------------|-------|
-| `qa-agent/**`, `qa-portal-ui/**`, `pyproject.toml` | `qa-agent.yml` | Publish — qa-agent | `am-qa-agents` |
+| `qa-agent/**`, `qa-portal-ui/**`, `pyproject.toml` | `qa-agent.yml` | QA Agents Publish (central) | `am-qa-agents` |
 | manual | `deploy-qa-agent.yml` | Deploy — qa-agent | `am-qa-agents` |
 
 ## Environment promotion
@@ -16,9 +16,8 @@ scripts, following the `am-gateways` deployment contract:
 - `prod`: run the centralized `promote-to-prod.yml` pin, then sync and wait for Healthy.
 - Each target is protected by its matching GitHub Environment approval.
 
-The QA image build remains in `qa-agent.yml` because it must compile the
-Flutter portal with the `am-modern-ui` design-system checkout before Docker
-build; the deployment and promotion path is centralized.
-| `qa-portal-ui/**` (Flutter) | `qa-portal-ui.yml` | Publish — qa-portal-ui | web artifact |
+The central workflow also checks out `am-modern-ui`, generates the design-system
+sources, and builds the Flutter portal before Docker packaging. There is one
+release graph, so the portal is not published by a separate workflow.
 
 Old per-module workflows (`api-load`, `ui-evidence`, `release-gate`) were removed with the `qa-backend/` tree.
