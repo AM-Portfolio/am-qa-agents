@@ -37,9 +37,11 @@ env:
   APP_ENV: prod
   QA_AGENT_ENV: prod
   DEFAULT_ENVIRONMENT: prod
-  KEYCLOAK_REALM: "am-qa-agents-prod"
-  KEYCLOAK_IDP_ALIAS: "am-prod"
-  KEYCLOAK_ISSUER: "https://auth.asrax.in/realms/am-qa-agents-prod"
+  # Keycloak SSO credentials for prod will be supplied via Vault
+  # (apps/data/prod/services/am-qa-agents) once prod realm setup is completed.
+  # KEYCLOAK_REALM: "am-qa-agents-prod"
+  # KEYCLOAK_IDP_ALIAS: "am-prod"
+  # KEYCLOAK_ISSUER: "https://auth.asrax.in/realms/am-qa-agents-prod"
   ROOT_PATH: /qa
   LOG_LEVEL: WARN
   QA_AGENT_HITL_AUTO_APPROVE: "false"
