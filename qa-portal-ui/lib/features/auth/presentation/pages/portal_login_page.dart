@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/auth/auth_service.dart';
 import '../../../../core/router/app_router.dart';
 
-/// QA Portal login through the QA realm's AM Dev identity broker.
+/// QA realm broker first, then AM Apps login for the same operator.
 class PortalLoginPage extends StatefulWidget {
   const PortalLoginPage({super.key});
 
@@ -27,12 +27,20 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
   void _checkExistingSession() {
     final auth = GetIt.instance<QaAuthService>();
     if (Uri.base.queryParameters['qa_sso'] == '1') {
-      // AM Apps Dev has completed login and returned here. Clear any stale QA
-      // session, then broker the same browser SSO session into the QA realm.
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
-        await auth.logout();
-        if (mounted) await _startQaRealmSignIn();
+        setState(() => _isLoading = true);
+        try {
+          final nextPath = await auth.acceptLinkedHandoff();
+          if (mounted) context.go(nextPath);
+        } catch (e) {
+          if (mounted) {
+            setState(() {
+              _isLoading = false;
+              _loginError = e.toString().replaceFirst('Exception: ', '');
+            });
+          }
+        }
       });
     } else if (auth.isAuthenticated) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -48,8 +56,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
       _isLoading = true;
       _loginError = null;
     });
-    final auth = GetIt.instance<QaAuthService>();
-    auth.redirectToCentralLogin();
+    await _startQaRealmSignIn();
   }
 
   Future<void> _startQaRealmSignIn() async {
@@ -252,7 +259,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                                 Icon(Icons.login_rounded, size: 20),
                                 SizedBox(width: 10),
                                 Text(
-                                  'Sign In with AM Apps Dev',
+                                  'Sign In with AM Dev',
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,
@@ -265,7 +272,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                     const SizedBox(height: 20),
 
                     const Text(
-                      'Sign in to AM Apps Dev first. You will return here, and your account will be registered in the QA realm.',
+                      'Sign in with AM Dev Keycloak, then AM Apps. You will return here with your account registered in the QA realm.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Color(0xFF64748B),

@@ -443,6 +443,20 @@ async def qa_portal_auth_callback(request: Request) -> dict:
 _CENTRAL_HANDOFFS: dict[str, tuple[str, float]] = {}
 
 
+def _validated_dev_identity(access_token: str) -> dict[str, Any]:
+    """Validate an AM Dev bearer with its issuer before accepting a handoff."""
+    import time as _time
+    from specs.security.identity_client import jwt_claims as _jwt_claims
+
+    claims = _jwt_claims(access_token)
+    issuer = _os.environ.get(
+        "KEYCLOAK_CENTRAL_ISSUER", "https://auth.asrax.in/realms/am-dev-realm"
+    )
+    if claims.get("iss") != issuer or not isinstance(claims.get("exp"), (int, float)) or claims["exp"] <= _time.time():
+        raise HTTPException(status_code=401, detail="Invalid AM Dev access token")
+    return _verify_central_token_with_keycloak(access_token, issuer, claims)
+
+
 def _purge_expired_handoffs(now: float) -> None:
     expired = [k for k, (_, exp) in _CENTRAL_HANDOFFS.items() if exp <= now]
     for key in expired:
@@ -578,14 +592,79 @@ async def qa_portal_central_handoff_mint(request: Request) -> dict:
     if not isinstance(access_token, str) or not access_token.strip():
         raise HTTPException(status_code=400, detail="Missing AM access token")
     access_token = access_token.strip()
-    # Validate now so the portal redeem cannot fail on a bad token later.
-    _build_central_session(access_token, "/ui-flows")
+    # The QA realm broker assigns portal roles. Mint only validates AM identity.
+    _validated_dev_identity(access_token)
 
     now = _time.time()
     _purge_expired_handoffs(now)
     code = _secrets.token_urlsafe(24)
     _CENTRAL_HANDOFFS[code] = (access_token, now + 120.0)
     return {"handoff": code, "expires_in": 120}
+
+
+@app.post("/api/v1/auth/linked-session")
+async def qa_portal_linked_session(request: Request) -> dict:
+    """Complete AM Apps login for the same user already brokered into QA."""
+    import time as _time
+    from specs.security.identity_client import jwt_claims as _jwt_claims
+    from ui_evidence.api.portal_access import QA_PORTAL_ACCESS_ROLES, authorize_portal_access
+
+    body = await request.json()
+    qa_token = body.get("qa_access_token") or ""
+    if not isinstance(qa_token, str) or not qa_token:
+        raise HTTPException(status_code=400, detail="Missing QA realm session")
+    qa_claims = _jwt_claims(qa_token)
+    qa_issuer = _os.environ.get(
+        "KEYCLOAK_ISSUER", "https://auth.asrax.in/realms/am-qa-agents-dev"
+    )
+    if qa_claims.get("iss") != qa_issuer or not isinstance(qa_claims.get("exp"), (int, float)) or qa_claims["exp"] <= _time.time():
+        raise HTTPException(status_code=401, detail="Invalid QA realm session")
+    qa_identity = _verify_central_token_with_keycloak(qa_token, qa_issuer, qa_claims)
+
+    handoff = body.get("handoff")
+    if isinstance(handoff, str) and handoff:
+        _purge_expired_handoffs(_time.time())
+        entry = _CENTRAL_HANDOFFS.pop(handoff, None)
+        if entry is None:
+            raise HTTPException(status_code=401, detail="Invalid or expired AM handoff")
+        am_token = entry[0]
+    else:
+        am_token = body.get("access_token") or ""
+    if not isinstance(am_token, str) or not am_token:
+        raise HTTPException(status_code=400, detail="Missing AM Apps session")
+    am_identity = _validated_dev_identity(am_token)
+
+    qa_email = str(qa_identity.get("email") or "").strip().casefold()
+    am_email = str(am_identity.get("email") or "").strip().casefold()
+    if not qa_email or qa_email != am_email or am_identity.get("email_verified") is False or qa_identity.get("email_verified") is False:
+        raise HTTPException(status_code=403, detail="AM Apps and QA realm accounts do not match")
+
+    raw_roles = list(qa_claims.get("realm_access", {}).get("roles", []) or []) + [
+        role
+        for resource in qa_claims.get("resource_access", {}).values()
+        for role in resource.get("roles", [])
+    ]
+    try:
+        roles = authorize_portal_access(
+            email=qa_email,
+            token_roles=raw_roles,
+            required_roles=QA_PORTAL_ACCESS_ROLES,
+            email_allowlist=(),
+            session_roles_on_allowlist=(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {
+        "access_token": qa_token,
+        "token_type": "Bearer",
+        "expires_in": max(0, int(qa_claims["exp"] - _time.time())),
+        "state": "/ui-flows",
+        "user": {
+            "username": qa_identity.get("preferred_username") or qa_email,
+            "email": qa_email,
+            "roles": roles,
+        },
+    }
 
 
 @app.post("/api/v1/auth/central-session")

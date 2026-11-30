@@ -53,7 +53,8 @@ class _CallbackPageState extends State<CallbackPage> {
       setState(() {
         _hasError = true;
         _errorTitle = 'Authorization Failed';
-        _errorMessage = 'Missing authorization code from the identity provider.';
+        _errorMessage =
+            'Missing authorization code from the identity provider.';
         _attemptedEmail = qEmail;
       });
       return;
@@ -61,7 +62,7 @@ class _CallbackPageState extends State<CallbackPage> {
 
     try {
       final auth = GetIt.instance<QaAuthService>();
-      final nextPath = await auth.exchangeCode(
+      await auth.exchangeCode(
         code: code,
         state: returnState,
         email: qEmail,
@@ -69,14 +70,13 @@ class _CallbackPageState extends State<CallbackPage> {
         roles: Uri.base.queryParameters['roles'],
       );
 
-      if (mounted) {
-        context.go(nextPath.startsWith('/') ? nextPath : '/ui-flows');
-      }
+      if (mounted) auth.redirectToCentralLogin();
     } catch (e) {
       if (!mounted) return;
 
       String title = 'Authentication Error';
-      String message = 'An unexpected error occurred while verifying your session.';
+      String message =
+          'An unexpected error occurred while verifying your session.';
       bool accessDenied = false;
 
       if (e is DioException) {
@@ -95,13 +95,15 @@ class _CallbackPageState extends State<CallbackPage> {
           title = 'Access Denied';
           message = detailMsg ??
               'Your account is not authorized to access the AM QA Portal. '
-              'The "access-qa-portal" role must be assigned in Keycloak.';
+                  'The "access-qa-portal" role must be assigned in Keycloak.';
         } else if (statusCode == 401) {
           title = 'Session Expired';
-          message = detailMsg ?? 'Your login session has expired or is invalid. Please sign in again.';
+          message = detailMsg ??
+              'Your login session has expired or is invalid. Please sign in again.';
         } else if (statusCode != null && statusCode >= 500) {
           title = 'Service Unavailable';
-          message = 'The identity provider or QA agent service is currently unreachable. Please try again shortly.';
+          message =
+              'The identity provider or QA agent service is currently unreachable. Please try again shortly.';
         } else if (detailMsg != null && detailMsg.isNotEmpty) {
           message = detailMsg;
         }
@@ -156,7 +158,8 @@ class _CallbackPageState extends State<CallbackPage> {
                     height: 52,
                     child: CircularProgressIndicator(
                       strokeWidth: 3,
-                      valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF38BDF8)),
+                      valueColor:
+                          AlwaysStoppedAnimation<Color>(Color(0xFF38BDF8)),
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -217,10 +220,12 @@ class _CallbackPageState extends State<CallbackPage> {
                   ),
 
                   // Attempted Account Badge
-                  if (_attemptedEmail != null && _attemptedEmail!.isNotEmpty) ...[
+                  if (_attemptedEmail != null &&
+                      _attemptedEmail!.isNotEmpty) ...[
                     const SizedBox(height: 18),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
                         color: const Color(0xFF0F172A),
                         borderRadius: BorderRadius.circular(10),
@@ -231,7 +236,8 @@ class _CallbackPageState extends State<CallbackPage> {
                         children: [
                           CircleAvatar(
                             radius: 12,
-                            backgroundColor: const Color(0xFFEF4444).withValues(alpha: 0.2),
+                            backgroundColor:
+                                const Color(0xFFEF4444).withValues(alpha: 0.2),
                             child: Text(
                               _attemptedEmail![0].toUpperCase(),
                               style: const TextStyle(
@@ -255,9 +261,11 @@ class _CallbackPageState extends State<CallbackPage> {
                           ),
                           const SizedBox(width: 10),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFEF4444).withValues(alpha: 0.2),
+                              color: const Color(0xFFEF4444)
+                                  .withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: const Text(
@@ -291,7 +299,8 @@ class _CallbackPageState extends State<CallbackPage> {
                       children: [
                         const Row(
                           children: [
-                            Icon(Icons.shield_outlined, size: 15, color: Color(0xFF38BDF8)),
+                            Icon(Icons.shield_outlined,
+                                size: 15, color: Color(0xFF38BDF8)),
                             SizedBox(width: 8),
                             Text(
                               'Why is this blocked?',
@@ -423,7 +432,8 @@ class _CallbackPageState extends State<CallbackPage> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF38BDF8),
                       foregroundColor: const Color(0xFF0F172A),
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 20, vertical: 14),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
                       ),

@@ -54,6 +54,7 @@ GoRouter createPortalRouter() {
       final isAuth = auth.isAuthenticated;
 
       if (state.matchedLocation == AppRoutes.login) {
+        if (Uri.base.queryParameters['qa_sso'] == '1') return null;
         return isAuth ? AppRoutes.uiFlows : null;
       }
 

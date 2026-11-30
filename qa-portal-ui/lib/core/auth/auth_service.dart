@@ -133,7 +133,7 @@ class QaAuthService {
 
   void redirectToCentralLogin() {
     // Modern UI authenticates the operator, then returns to /qa/ui/?qa_sso=1
-    // with the AM access token stashed for central-session (no second Keycloak).
+    // with a short-lived AM handoff for linked-session.
     final query = <String, String>{
       'redirect': '/qa/ui/',
       'qa_sso': '1',
@@ -173,6 +173,50 @@ class QaAuthService {
         state: state,
         handoff: handoff,
       );
+    } finally {
+      clearCentralHandoffToken();
+    }
+  }
+
+  /// Match the completed AM Apps login to the QA realm user brokered first.
+  Future<String> acceptLinkedHandoff() async {
+    final qaToken = _accessToken;
+    if (qaToken == null || qaToken.isEmpty) {
+      throw StateError(
+          'QA realm sign-in expired. Start again from the QA portal.');
+    }
+    final handoff = readCentralHandoffCode();
+    final amToken = readCentralHandoffToken();
+    if ((handoff == null || handoff.isEmpty) &&
+        (amToken == null || amToken.isEmpty)) {
+      throw StateError(
+          'Missing AM Apps session. Sign in again from the QA portal.');
+    }
+    try {
+      final response = await dio.post<Map<String, dynamic>>(
+        '/api/v1/auth/linked-session',
+        data: {
+          'qa_access_token': qaToken,
+          if (handoff != null && handoff.isNotEmpty) 'handoff': handoff,
+          if (amToken != null && amToken.isNotEmpty) 'access_token': amToken,
+        },
+      );
+      final data = response.data ?? {};
+      final token = data['access_token'] as String?;
+      if (token == null || token.isEmpty) {
+        throw StateError('QA session response missing access token');
+      }
+      _accessToken = token;
+      dio.options.headers['Authorization'] = 'Bearer $token';
+      final userData = data['user'] as Map<String, dynamic>?;
+      if (userData != null) _currentUser = QaUser.fromJson(userData);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_tokenKey, token);
+      if (_currentUser != null) {
+        await prefs.setString(_userKey, jsonEncode(_currentUser!.toJson()));
+      }
+      await prefs.remove('qa_portal_signed_out');
+      return (data['state'] as String?) ?? '/ui-flows';
     } finally {
       clearCentralHandoffToken();
     }

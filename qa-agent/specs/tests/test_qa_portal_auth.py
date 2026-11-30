@@ -96,8 +96,13 @@ def test_central_session_rejects_untrusted_issuer():
     assert "Untrusted" in str(exc.value.detail)
 
 
-def test_central_handoff_mint_and_redeem():
+def test_central_handoff_mint_and_redeem(monkeypatch):
     from specs.main import qa_portal_central_handoff_mint
+
+    monkeypatch.setattr(
+        "specs.main._validated_dev_identity",
+        lambda _: {"sub": "am-user", "email": "operator@asrax.in"},
+    )
 
     token = _unsigned_jwt(
         {
@@ -137,3 +142,55 @@ def test_central_handoff_mint_and_redeem():
             )
         )
     assert exc.value.status_code == 401
+
+
+def test_linked_session_matches_brokered_user_and_consumes_handoff(monkeypatch):
+    from specs.main import _CENTRAL_HANDOFFS, qa_portal_linked_session
+
+    qa_token = _unsigned_jwt({
+        "iss": "https://auth.asrax.in/realms/am-qa-agents-dev",
+        "sub": "qa-user",
+        "exp": int(time.time()) + 600,
+        "realm_access": {"roles": ["access-qa-portal"]},
+    })
+    monkeypatch.setattr(
+        "specs.main._verify_central_token_with_keycloak",
+        lambda *_: {"sub": "qa-user", "email": "operator@asrax.in", "email_verified": True},
+    )
+    monkeypatch.setattr(
+        "specs.main._validated_dev_identity",
+        lambda _: {"sub": "am-user", "email": "operator@asrax.in", "email_verified": True},
+    )
+    _CENTRAL_HANDOFFS["one-use"] = ("am-token", time.time() + 60)
+    result = asyncio.run(qa_portal_linked_session(_request(
+        "/api/v1/auth/linked-session",
+        {"qa_access_token": qa_token, "handoff": "one-use"},
+    )))
+    assert result["access_token"] == qa_token
+    assert result["user"]["email"] == "operator@asrax.in"
+    assert "one-use" not in _CENTRAL_HANDOFFS
+
+
+def test_linked_session_rejects_different_am_account(monkeypatch):
+    from specs.main import qa_portal_linked_session
+
+    qa_token = _unsigned_jwt({
+        "iss": "https://auth.asrax.in/realms/am-qa-agents-dev",
+        "sub": "qa-user",
+        "exp": int(time.time()) + 600,
+        "realm_access": {"roles": ["access-qa-portal"]},
+    })
+    monkeypatch.setattr(
+        "specs.main._verify_central_token_with_keycloak",
+        lambda *_: {"sub": "qa-user", "email": "first@asrax.in", "email_verified": True},
+    )
+    monkeypatch.setattr(
+        "specs.main._validated_dev_identity",
+        lambda _: {"sub": "am-user", "email": "other@asrax.in", "email_verified": True},
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(qa_portal_linked_session(_request(
+            "/api/v1/auth/linked-session",
+            {"qa_access_token": qa_token, "access_token": "am-token"},
+        )))
+    assert exc.value.status_code == 403
