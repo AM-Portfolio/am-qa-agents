@@ -41,6 +41,8 @@ vault:
         QA_AGENT_DATABASE_URL: "QA_AGENT_DATABASE_URL"
         SPT_BOOTSTRAP_KEYS: "SPT_BOOTSTRAP_KEYS"
         SPT_ACL_REQUIRED: "SPT_ACL_REQUIRED"
+        QA_PROVISIONER_CLIENT_ID: "QA_PROVISIONER_CLIENT_ID"
+        QA_PROVISIONER_CLIENT_SECRET: "QA_PROVISIONER_CLIENT_SECRET"
       # Do NOT store AM_MCP_CLIENT_SECRET here (identity-oidc owns MCP creds).
 
 ingress:
@@ -67,6 +69,16 @@ env:
   APP_NAME: am-qa-agents
   DEFAULT_ENVIRONMENT: dev
   ROOT_PATH: /qa
+  KEYCLOAK_URL: "https://auth.asrax.in"
+  KEYCLOAK_REALM: "am-qa-agents-dev"
+  KEYCLOAK_ISSUER: "https://auth.asrax.in/realms/am-qa-agents-dev"
+  KEYCLOAK_QA_CLIENT_ID: "am-qa-portal-client"
+  KEYCLOAK_QA_REDIRECT_URI: "https://am-dev.asrax.in/qa/ui/callback"
+  CENTRAL_LOGIN_URL: "https://am-dev.asrax.in/login"
+  # QA access is granted through the QA realm's federated AM Dev login.
+  # Do not allow the central-session bypass to create QA portal sessions.
+  QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "false"
+  QA_PORTAL_PROVISIONING_ENABLED: "true"
   LOG_LEVEL: INFO
   # Must exist in Temporal cluster (create qa-agent NS before enabling worker)
   TEMPORAL_NAMESPACE: qa-agent
