@@ -41,6 +41,8 @@ vault:
         QA_AGENT_DATABASE_URL: "QA_AGENT_DATABASE_URL"
         SPT_BOOTSTRAP_KEYS: "SPT_BOOTSTRAP_KEYS"
         SPT_ACL_REQUIRED: "SPT_ACL_REQUIRED"
+        QA_PROVISIONER_CLIENT_ID: "QA_PROVISIONER_CLIENT_ID"
+        QA_PROVISIONER_CLIENT_SECRET: "QA_PROVISIONER_CLIENT_SECRET"
       # Do NOT store AM_MCP_CLIENT_SECRET here (identity-oidc owns MCP creds).
 
 ingress:
@@ -76,8 +78,7 @@ env:
   # QA access is granted through the QA realm's federated AM Dev login.
   # Do not allow the central-session bypass to create QA portal sessions.
   QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "false"
-  # Enable only after the QA realm provisioner credential is present in Vault.
-  QA_PORTAL_PROVISIONING_ENABLED: "false"
+  QA_PORTAL_PROVISIONING_ENABLED: "true"
   LOG_LEVEL: INFO
   # Must exist in Temporal cluster (create qa-agent NS before enabling worker)
   TEMPORAL_NAMESPACE: qa-agent

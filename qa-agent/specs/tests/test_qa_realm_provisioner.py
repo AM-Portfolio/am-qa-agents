@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -30,6 +31,7 @@ def test_new_am_user_is_created_linked_and_has_qa_role(monkeypatch):
     calls = []
     created = False
     linked = False
+    attributes = {}
 
     def handler(request):
         nonlocal created, linked
@@ -54,6 +56,11 @@ def test_new_am_user_is_created_linked_and_has_qa_role(monkeypatch):
             return httpx.Response(204)
         if path.endswith("/role-mappings/realm/composite"):
             return httpx.Response(200, json=[{"name": "access-qa-portal"}])
+        if path.endswith("/users/qa-id") and request.method == "GET":
+            return httpx.Response(200, json={"attributes": attributes})
+        if path.endswith("/users/qa-id") and request.method == "PUT":
+            attributes.update(json.loads(request.content)["attributes"])
+            return httpx.Response(204)
         raise AssertionError(path)
 
     _client(monkeypatch, handler)
@@ -61,6 +68,7 @@ def test_new_am_user_is_created_linked_and_has_qa_role(monkeypatch):
     assert user.user_id == "qa-id"
     assert "access-qa-portal" in user.roles
     assert created and linked
+    assert attributes["qaPortalFirstAccessAt"] == attributes["qaPortalLastAccessAt"]
     assert all("am-qa-agents-dev" in path for _, path in calls)
 
 
@@ -111,6 +119,7 @@ def test_unverified_email_is_rejected_before_keycloak_call(monkeypatch):
 
 def test_missing_qa_role_is_assigned_and_verified(monkeypatch):
     assigned = False
+    attributes = {}
 
     def handler(request):
         nonlocal assigned
@@ -136,6 +145,11 @@ def test_missing_qa_role_is_assigned_and_verified(monkeypatch):
             }] if assigned else [])
         if path.endswith("/role-mappings/realm") and request.method == "POST":
             assigned = True
+            return httpx.Response(204)
+        if path.endswith("/users/qa-id") and request.method == "GET":
+            return httpx.Response(200, json={"attributes": attributes})
+        if path.endswith("/users/qa-id") and request.method == "PUT":
+            attributes.update(json.loads(request.content)["attributes"])
             return httpx.Response(204)
         raise AssertionError(path)
 

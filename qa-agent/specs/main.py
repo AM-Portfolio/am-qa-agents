@@ -607,6 +607,14 @@ async def _build_provisioned_central_session(access_token: str, state: str) -> d
         ) from exc
 
     claims = _jwt_claims(access_token)
+    import logging
+
+    logging.getLogger(__name__).info(
+        "qa_portal_login qa_user_id=%s am_dev_subject=%s email=%s",
+        qa_user.user_id,
+        identity["sub"],
+        qa_user.email,
+    )
     return {
         "access_token": access_token,
         "token_type": "Bearer",

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 import httpx
 
@@ -44,7 +45,10 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
     realm = "am-qa-agents-dev"
     alias = "am-dev"
     users_url = f"{base}/admin/realms/{realm}/users"
-    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "am-qa-portal/1.0"}) as http:
+    async with httpx.AsyncClient(
+        timeout=15,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; am-qa-portal/1.0; +https://asrax.in)"},
+    ) as http:
         token_response = await http.post(
             f"{base}/realms/{realm}/protocol/openid-connect/token",
             data={
@@ -167,4 +171,22 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
             roles = [str(role.get("name")) for role in role_response.json()]
             if "access-qa-portal" not in roles:
                 raise QARealmProvisioningError("QA portal role assignment was not confirmed")
+
+        profile_response = await http.get(f"{users_url}/{user_id}", headers=headers)
+        if profile_response.status_code != 200:
+            raise QARealmProvisioningError("Cannot read QA realm access record")
+        attributes = dict(profile_response.json().get("attributes") or {})
+        accessed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        attributes.setdefault("qaPortalFirstAccessAt", [accessed_at])
+        attributes["qaPortalLastAccessAt"] = [accessed_at]
+        updated = await http.put(
+            f"{users_url}/{user_id}", json={"attributes": attributes}, headers=headers
+        )
+        if updated.status_code != 204:
+            raise QARealmProvisioningError("Cannot record QA portal access")
+        confirmed = await http.get(f"{users_url}/{user_id}", headers=headers)
+        if confirmed.status_code != 200 or (
+            confirmed.json().get("attributes") or {}
+        ).get("qaPortalLastAccessAt") != [accessed_at]:
+            raise QARealmProvisioningError("QA portal access record was not confirmed")
         return QARealmUser(user_id=user_id, email=email, roles=roles)
