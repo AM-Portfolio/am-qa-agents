@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/auth/auth_service.dart';
 import '../../../../core/router/app_router.dart';
 
-/// QA realm broker first, then AM Apps login for the same operator.
+/// AM Apps signs in first; the QA backend registers the verified AM identity.
 class PortalLoginPage extends StatefulWidget {
   const PortalLoginPage({super.key});
 
@@ -31,7 +31,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
         if (!mounted) return;
         setState(() => _isLoading = true);
         try {
-          final nextPath = await auth.acceptLinkedHandoff();
+          final nextPath = await auth.acceptCentralHandoff();
           if (mounted) context.go(nextPath);
         } catch (e) {
           if (mounted) {
@@ -56,14 +56,8 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
       _isLoading = true;
       _loginError = null;
     });
-    await _startQaRealmSignIn();
-  }
-
-  Future<void> _startQaRealmSignIn() async {
-    if (mounted) setState(() => _isLoading = true);
-    final auth = GetIt.instance<QaAuthService>();
     try {
-      await auth.redirectToKeycloak(state: AppRoutes.uiFlows);
+      GetIt.instance<QaAuthService>().redirectToCentralLogin();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -272,7 +266,7 @@ class _PortalLoginPageState extends State<PortalLoginPage> {
                     const SizedBox(height: 20),
 
                     const Text(
-                      'Sign in with AM Dev Keycloak, then AM Apps. You will return here with your account registered in the QA realm.',
+                      'Sign in on AM Apps. You will return here with your account registered in the QA realm.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Color(0xFF64748B),

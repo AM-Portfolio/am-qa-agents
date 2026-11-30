@@ -76,6 +76,8 @@ env:
   # QA access is granted through the QA realm's federated AM Dev login.
   # Do not allow the central-session bypass to create QA portal sessions.
   QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "false"
+  # Enable only after the QA realm provisioner credential is present in Vault.
+  QA_PORTAL_PROVISIONING_ENABLED: "false"
   LOG_LEVEL: INFO
   # Must exist in Temporal cluster (create qa-agent NS before enabling worker)
   TEMPORAL_NAMESPACE: qa-agent

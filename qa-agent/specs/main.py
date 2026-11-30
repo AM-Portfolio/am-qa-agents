@@ -581,6 +581,45 @@ def _build_central_session(access_token: str, state: str) -> dict:
     }
 
 
+async def _build_provisioned_central_session(access_token: str, state: str) -> dict:
+    """Open a portal session only after the AM user exists in the QA realm."""
+    import time as _time
+
+    from specs.security.identity_client import jwt_claims as _jwt_claims
+    import httpx
+
+    from specs.security.qa_realm_provisioner import (
+        QARealmIdentityConflict,
+        QARealmProvisioningError,
+        ensure_qa_realm_user,
+    )
+
+    identity = _validated_dev_identity(access_token)
+    try:
+        qa_user = await ensure_qa_realm_user(identity)
+    except QARealmIdentityConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except QARealmProvisioningError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=503, detail="QA realm is temporarily unavailable"
+        ) from exc
+
+    claims = _jwt_claims(access_token)
+    return {
+        "access_token": access_token,
+        "token_type": "Bearer",
+        "expires_in": max(0, int(claims["exp"] - _time.time())),
+        "state": state,
+        "user": {
+            "username": identity.get("preferred_username") or qa_user.email,
+            "email": qa_user.email,
+            "roles": qa_user.roles,
+        },
+    }
+
+
 @app.post("/api/v1/auth/central-handoff-mint")
 async def qa_portal_central_handoff_mint(request: Request) -> dict:
     """Mint a short-lived one-time code for cross-origin AM→QA handoff."""
@@ -592,7 +631,7 @@ async def qa_portal_central_handoff_mint(request: Request) -> dict:
     if not isinstance(access_token, str) or not access_token.strip():
         raise HTTPException(status_code=400, detail="Missing AM access token")
     access_token = access_token.strip()
-    # The QA realm broker assigns portal roles. Mint only validates AM identity.
+    # Portal roles are verified against the QA realm when this code is redeemed.
     _validated_dev_identity(access_token)
 
     now = _time.time()
@@ -698,6 +737,10 @@ async def qa_portal_central_session(request: Request) -> dict:
     else:
         raise HTTPException(status_code=400, detail="Missing AM access token")
 
+    if _os.environ.get("QA_PORTAL_PROVISIONING_ENABLED", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }:
+        return await _build_provisioned_central_session(access_token, state)
     return _build_central_session(access_token, state)
 
 

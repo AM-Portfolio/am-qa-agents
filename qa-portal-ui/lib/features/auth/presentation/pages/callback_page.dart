@@ -62,7 +62,7 @@ class _CallbackPageState extends State<CallbackPage> {
 
     try {
       final auth = GetIt.instance<QaAuthService>();
-      await auth.exchangeCode(
+      final nextPath = await auth.exchangeCode(
         code: code,
         state: returnState,
         email: qEmail,
@@ -70,7 +70,7 @@ class _CallbackPageState extends State<CallbackPage> {
         roles: Uri.base.queryParameters['roles'],
       );
 
-      if (mounted) auth.redirectToCentralLogin();
+      if (mounted) context.go(nextPath);
     } catch (e) {
       if (!mounted) return;
 

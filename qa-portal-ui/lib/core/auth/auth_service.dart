@@ -133,7 +133,7 @@ class QaAuthService {
 
   void redirectToCentralLogin() {
     // Modern UI authenticates the operator, then returns to /qa/ui/?qa_sso=1
-    // with a short-lived AM handoff for linked-session.
+    // with a short-lived AM handoff for central-session.
     final query = <String, String>{
       'redirect': '/qa/ui/',
       'qa_sso': '1',

@@ -194,3 +194,53 @@ def test_linked_session_rejects_different_am_account(monkeypatch):
             {"qa_access_token": qa_token, "access_token": "am-token"},
         )))
     assert exc.value.status_code == 403
+
+
+def test_provisioned_session_uses_qa_realm_roles(monkeypatch):
+    from specs.security.qa_realm_provisioner import QARealmUser
+
+    token = _unsigned_jwt({
+        "iss": "https://auth.asrax.in/realms/am-dev-realm",
+        "sub": "am-user",
+        "exp": int(time.time()) + 600,
+        "realm_access": {"roles": ["untrusted-am-role"]},
+    })
+    monkeypatch.setenv("QA_PORTAL_PROVISIONING_ENABLED", "true")
+    monkeypatch.setattr("specs.main._validated_dev_identity", lambda _: {
+        "sub": "am-user", "email": "operator@asrax.in", "email_verified": True,
+    })
+
+    async def provision(identity):
+        assert identity["sub"] == "am-user"
+        return QARealmUser("qa-user", "operator@asrax.in", ["access-qa-portal"])
+
+    monkeypatch.setattr(
+        "specs.security.qa_realm_provisioner.ensure_qa_realm_user", provision
+    )
+    result = asyncio.run(qa_portal_central_session(_request(
+        "/api/v1/auth/central-session", {"access_token": token}
+    )))
+    assert result["user"]["roles"] == ["access-qa-portal"]
+    assert result["user"]["email"] == "operator@asrax.in"
+
+
+def test_provisioned_session_fails_closed_on_conflicting_identity(monkeypatch):
+    from specs.security.qa_realm_provisioner import QARealmIdentityConflict
+
+    token = _unsigned_jwt({"exp": int(time.time()) + 600})
+    monkeypatch.setenv("QA_PORTAL_PROVISIONING_ENABLED", "true")
+    monkeypatch.setattr("specs.main._validated_dev_identity", lambda _: {
+        "sub": "am-user", "email": "operator@asrax.in", "email_verified": True,
+    })
+
+    async def provision(_):
+        raise QARealmIdentityConflict("Identity link conflict")
+
+    monkeypatch.setattr(
+        "specs.security.qa_realm_provisioner.ensure_qa_realm_user", provision
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(qa_portal_central_session(_request(
+            "/api/v1/auth/central-session", {"access_token": token}
+        )))
+    assert exc.value.status_code == 409
