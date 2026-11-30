@@ -7,6 +7,7 @@
 **/.pytest_cache/
 **/node_modules/
 **/.git/
+am-modern-ui/
 **/data/
 **/artifacts/
 **/logs/
