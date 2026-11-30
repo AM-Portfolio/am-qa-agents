@@ -73,7 +73,7 @@ jobs:
       language: "python"
       working_directory: "."
       image_name: "am-qa-agents"
-      pipelines_ref: "main"
+      pipelines_ref: "feature/central-portal-build-inputs"
       build_context: "."
       dockerfile: "qa-agent/Dockerfile"
       portal_repo: "AM-Portfolio/am-modern-ui"
