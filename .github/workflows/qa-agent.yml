@@ -33,7 +33,8 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: AM-Portfolio/am-pipelines/.github/workflows/central-build-publish-contabo.yml@main
+    # Temporary validation ref; switch to @main after the central pipeline PR merges.
+    uses: AM-Portfolio/am-pipelines/.github/workflows/central-build-publish-contabo.yml@feature/central-portal-build-inputs
     with:
       language: "python"
       working_directory: "."
