@@ -50,10 +50,17 @@ class QaAuthService {
   static const _pkceVerifierKey = 'am_qa_oidc_pkce_verifier';
   static const _oidcStateKey = 'am_qa_oidc_state';
   static const _returnPathKey = 'am_qa_oidc_return_path';
-  static const _issuer = String.fromEnvironment(
-    'KEYCLOAK_ISSUER',
-    defaultValue: 'https://auth.asrax.in/realms/am-qa-agents-dev',
-  );
+  static String get _issuer {
+    const configured = String.fromEnvironment('KEYCLOAK_ISSUER');
+    if (configured.isNotEmpty) return configured;
+    final host = Uri.base.host.toLowerCase();
+    final realm = host == 'am-preprod.asrax.in'
+        ? 'am-qa-agents-preprod'
+        : host == 'am.asrax.in'
+            ? 'am-qa-agents-prod'
+            : 'am-qa-agents-dev';
+    return 'https://auth.asrax.in/realms/$realm';
+  }
   static const _clientId = String.fromEnvironment(
     'KEYCLOAK_CLIENT_ID',
     defaultValue: 'am-qa-portal-client',

@@ -42,8 +42,9 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
         raise QARealmProvisioningError("QA realm provisioner is not configured")
 
     base = os.environ.get("KEYCLOAK_URL", "https://auth.asrax.in").rstrip("/")
-    realm = "am-qa-agents-dev"
-    alias = "am-dev"
+    realm = os.environ.get("KEYCLOAK_REALM", "am-qa-agents-dev").strip()
+    environment = os.environ.get("QA_AGENT_ENV", "dev").strip().lower() or "dev"
+    alias = os.environ.get("KEYCLOAK_IDP_ALIAS", f"am-{environment}").strip()
     users_url = f"{base}/admin/realms/{realm}/users"
     async with httpx.AsyncClient(
         timeout=15,

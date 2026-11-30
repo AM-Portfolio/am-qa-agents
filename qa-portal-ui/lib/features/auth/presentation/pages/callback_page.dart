@@ -325,7 +325,7 @@ class _CallbackPageState extends State<CallbackPage> {
                         const Divider(color: Color(0xFF1E293B), height: 1),
                         const SizedBox(height: 10),
                         const Text(
-                          'To grant access, an administrator must assign the access-qa-portal role to this user in the Keycloak admin console (am-qa-agents-dev).',
+                          'To grant access, an administrator must assign the access-qa-portal role to this user in the QA Agents Keycloak realm.',
                           style: TextStyle(
                             color: Color(0xFF64748B),
                             fontSize: 11.5,

@@ -39,6 +39,9 @@ env:
   APP_ENV: preprod
   QA_AGENT_ENV: preprod
   DEFAULT_ENVIRONMENT: preprod
+  KEYCLOAK_REALM: "am-qa-agents-preprod"
+  KEYCLOAK_IDP_ALIAS: "am-preprod"
+  KEYCLOAK_ISSUER: "https://auth.asrax.in/realms/am-qa-agents-preprod"
   ROOT_PATH: /qa
   LOG_LEVEL: INFO
   TEMPORAL_NAMESPACE: qa-agent

@@ -28,8 +28,42 @@ on:
   workflow_dispatch:
 
 jobs:
+  test:
+    name: Test QA Agents
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package
+        run: pip install -e ".[dev,temporal,pdf]"
+
+      - name: Import check
+        env:
+          PYTHONPATH: qa-agent:qa-agent/release_gate
+        run: python -c "from composition.app import app; assert app is not None"
+
+      - name: Pytest
+        env:
+          PYTHONPATH: qa-agent:qa-agent/release_gate
+          QA_AGENT_SKIP_OBSERVE: "true"
+        run: |
+          pytest -q \
+            qa-agent/specs/tests/test_env_urls.py \
+            qa-agent/release_gate/tests/test_trigger_policy.py \
+            qa-agent/release_gate/tests/test_phase2.py \
+            qa-agent/release_gate/tests/test_phase3.py \
+            qa-agent/ui_evidence/tests/test_env_urls.py \
+            qa-agent/specs/tests/test_qa_realm_provisioner.py \
+            qa-agent/specs/tests/test_qa_portal_auth.py
+
   publish:
     name: Publish AM QA Agents
+    needs: test
     permissions:
       contents: read
       packages: write
@@ -48,7 +82,7 @@ jobs:
       portal_base_href: "/qa/ui/"
       portal_api_base: "/qa"
       portal_root_path: "/qa"
-      portal_keycloak_issuer: "https://auth.asrax.in/realms/am-qa-agents-dev"
+      python_cache_dependency_path: "pyproject.toml"
       portal_keycloak_client_id: "am-qa-portal-client"
       include_dr: false
     secrets: inherit
