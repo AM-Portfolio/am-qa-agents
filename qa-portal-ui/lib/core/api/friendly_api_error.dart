@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../config/portal_config.dart';
 import '../config/portal_runtime.dart';
 import '../di/injection.dart';
@@ -17,8 +19,40 @@ bool apiBaseLooksRemote(String base) {
   return b.contains('asrax.in') || b.contains('/qa');
 }
 
+/// Pull FastAPI / portal `detail` from a Dio response body when present.
+String? apiErrorDetail(Object e) {
+  if (e is! DioException) return null;
+  final data = e.response?.data;
+  if (data is String && data.trim().isNotEmpty) return data.trim();
+  if (data is Map) {
+    final detail = data['detail'];
+    if (detail is String && detail.trim().isNotEmpty) return detail.trim();
+    if (detail is List && detail.isNotEmpty) {
+      final parts = <String>[];
+      for (final item in detail) {
+        if (item is Map && item['msg'] != null) {
+          final loc = item['loc'];
+          final where = loc is List ? loc.join('.') : '';
+          parts.add(where.isEmpty ? '${item['msg']}' : '$where: ${item['msg']}');
+        } else {
+          parts.add('$item');
+        }
+      }
+      final joined = parts.where((p) => p.trim().isNotEmpty).join('; ');
+      if (joined.isNotEmpty) return joined;
+    }
+    if (data['message'] is String && (data['message'] as String).trim().isNotEmpty) {
+      return (data['message'] as String).trim();
+    }
+  }
+  return null;
+}
+
 /// Human-readable API errors for portal surfaces (Services, Flows, header).
 String friendlyApiError(Object e, {String? missingRouteHint}) {
+  final detail = apiErrorDetail(e);
+  if (detail != null) return detail;
+
   final msg = e.toString();
   final base = _activeApiBase();
   if (msg.contains('connection error') ||

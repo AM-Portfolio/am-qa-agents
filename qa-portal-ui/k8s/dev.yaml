@@ -1,6 +1,6 @@
 # Dig Kind (kubeconfig.dev → context dig-apps / am-dev-apps) — portal separate from am-qa-agents.
 # Apply: kubectl --kubeconfig ~/.asrax/kubeconfig.dev -n am-agents-dev apply -f qa-portal-ui/k8s/dev.yaml
-# Serves https://am-dev.asrax.in/qa/ui/ (priority 200 over am-qa-agents /qa).
+# Serves https://qa-dev.asrax.in/qa/ui/ (priority 200 over am-qa-agents /qa).
 apiVersion: v1
 kind: Service
 metadata:
@@ -78,7 +78,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: am-dev.asrax.in
+    - host: qa-dev.asrax.in
       http:
         paths:
           - path: /qa/ui

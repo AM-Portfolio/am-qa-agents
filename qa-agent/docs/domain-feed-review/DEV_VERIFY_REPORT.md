@@ -1,55 +1,43 @@
-# Contabo dig QA verify (Phase 0)
+# Contabo dig Contabo dig QA verify (feed pass)
 
 Base: `https://am-dev.asrax.in/qa`  
-Date: 2026-11-08
+Date: 2026-11-09  
+Script: `_feed_dig_dev.py --skip-generate-all`
 
 ## Health
 
-- `/health` → **200** — `am-qa-agents`, store=db (`postgresql+psycopg`), runs_total≈33
-- Latency list_10 often > SLO (expected on Contabo dig Postgres)
+- `/health` → **200** — `am-qa-agents`, store=db (`postgresql+psycopg`)
 
-## Catalog / OpenAPI
+## Catalog
 
-- `/api/catalog` → **200**, 16 services including domain eight:
-  - `am-market-data`, `am-portfolio`, `am-trade-management-service`, `am-analysis`,
-    `am-parser`, `am-news`, `am-subscription`, `am-oms`
-- Per-service `/api/catalog/{svc}/openapi`, `/apis`, `/target` → **200**
-- Trade id is `am-trade-management-service` (not `am-trade`)
+- `/api/catalog` → **200**, 11 services
 
-## Payload-sets (seeded this pass)
+## Datasets (active payload sets after feed)
 
-`POST /api/payload-sets/{svc}/ensure` then `GET /api/payload-sets/{svc}`:
+| Service | active | api_count | token / Bearer `{{token}}` |
+|---------|--------|-----------|----------------------------|
+| am-market-data | 3 | 123 | yes |
+| am-news | 4 | 11 | yes |
+| am-parser | 4 | 29 | yes |
+| am-portfolio | 3 | 65 | yes |
+| am-analysis | 4 | 4 | yes |
+| am-trade-management-service | 4 | 98 | yes |
+| am-oms | 4 | 16 | yes |
+| am-subscription | 4 | 19 | yes |
 
-| Service | active_version | count | label |
-|---------|----------------|-------|-------|
-| am-market-data | 1 | 1 | working |
-| am-portfolio | 1 | 1 | working |
-| am-trade-management-service | 1 | 1 | working |
-| am-analysis | 1 | 1 | working |
-| am-parser | 1 | 1 | working |
-| am-news | 1 | 1 | working |
-| am-subscription | 1 | 1 | working |
-| am-oms | 1 | 1 | working |
+Env on each set includes `token`, `Authorization=Bearer {{token}}`, plus path/query placeholders (`symbol`, `userId`, …).
 
-Rows are empty (`api_count=0`) until generate/import; version records exist for Datasets inventory.
+## Flows
 
-## Smoke run
+- `/api/flows` → **35** total (**24** authored domain + builtins/identity)
+- Domain examples: `FLOW_MARKET_*`, `FLOW_PORTFOLIO_*`, `FLOW_OMS_*`, `FLOW_XD_*`
 
-- `POST /api/runs` → **405** (use execute path on this build)
-- `POST /api/runs/execute` with `am-news` / dig Contabo dig → **200**, run id started (`status=running`)
+## Credentials / live token
 
-## API skew vs local (`:8150`)
+- `/api/credentials` was empty — Contabo dig Contabo dig pod missing `SPT_AUTH_USERNAME`/`SPT_AUTH_PASSWORD` (Vault path `apps/data/dev/runtime/modules/qa`).
+- `/api/platform/try-token?environment=dev` → **503** until those secrets are injected.
+- Mapping still uses `{{token}}`; after Vault SPT auth is fixed, Try-it / flows with `spt-login-dev` will resolve Bearer.
 
-| Route | Contabo dig | Local |
-|-------|-------------|-------|
-| `/api/services/{id}/overview` | 404 | 200 |
-| `/api/flows` | 404 | 200 |
-| `/api/catalog/.../openapi/seed` | missing | present |
-| OpenAPI path count | 87 | 134 |
+## Portal
 
-Portal Contabo dig mode must soft-fail overview/flows.
-
-## MCP
-
-- `user-am-qa-agent` → **preprod** (`https://am-preprod.asrax.in/qa`) — health/catalog/execute OK
-- `user-qa-specs-dev` — discovery/auth broken; Contabo dig verified via HTTP instead
+Hard-refresh `https://am-dev.asrax.in/qa/ui/` (env **dev**): Datasets / Specs / Flows should show the counts above.

@@ -23,6 +23,21 @@ class PortalRuntime {
 
   void applyPreset(ConnectionPreset preset) => setApiBase(preset.apiBase);
 
+  /// Switch Contabo dig Contabo dig QA host when Specs env changes.
+  /// Localhost agent stays put (env is a query param only).
+  void syncAmEnvironment(String environment) {
+    final current = ConnectionPreset.byApiBase(_apiBase);
+    if (current?.id == ConnectionPreset.local.id ||
+        _apiBase.contains('localhost')) {
+      return;
+    }
+    final next = ConnectionPreset.forAmEnvironment(
+      environment,
+      current: current,
+    );
+    setApiBase(next.apiBase);
+  }
+
   factory PortalRuntime.fromConfig(PortalConfig cfg) =>
       PortalRuntime(cfg.apiBase);
 }

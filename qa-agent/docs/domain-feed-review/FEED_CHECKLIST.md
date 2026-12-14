@@ -19,6 +19,20 @@ python _seed_spts_and_openapi.py
 python _upsert_authored_flows.py
 ```
 
+## Contabo dig Contabo dig (am-dev.asrax.in/qa)
+
+Preferred one-shot (browser UA; Cloudflare blocks bare urllib):
+
+```powershell
+cd F:\am-repos\am-repos\am-qa-agents\qa-agent\docs\domain-feed-review
+# Optional: set SPT_AUTH_USERNAME / SPT_AUTH_PASSWORD so spt-login-dev seeds
+python _feed_dig_dev.py --skip-generate-all
+```
+
+What it does: OpenAPI seed → import am-specs `payload_set.json` (or synthesize from OpenAPI) with `token` / `Authorization: Bearer {{token}}` env → upsert authored flows. Report: `DIG_FEED_REPORT.json`.
+
+Re-run after Contabo dig Contabo dig image rolls (store is ephemeral).
+
 ## Manual per env (if needed)
 
 For each service in `catalog.yaml` and env in `dev|preprod|prod`:

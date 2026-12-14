@@ -5,7 +5,9 @@
 #
 #   cd qa-agent
 #   am deploy --env dev --dry-run
-#   am deploy --env dev --via helm     # → namespace am-apps-dev
+#   am deploy --env dev --via helm
+#     dig healthy  → kubeconfig.dev / am-agents-dev (AppSet)
+#     dig down     → kubeconfig.agents.local / am-agents-local (LOCAL_AGENTS_KIND.md)
 
 name: am-qa-agents
 release: am-qa-agents
@@ -27,4 +29,4 @@ github:
 deploy:
   via: helm
   rebuild: always
-  # --env dev → am-apps-dev
+  # --env dev agents NS via amctl dig/local fallback (not am-apps-dev)

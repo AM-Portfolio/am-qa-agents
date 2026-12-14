@@ -1,6 +1,8 @@
 import 'package:am_design_system/am_design_system.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+
+import '../../../../core/auth/central_sso.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -101,54 +103,7 @@ class OperatorShell extends StatelessWidget {
   Future<void> _showProfile(BuildContext context, _ShellState state) async {
     final op = state.operator;
     if (state.isLoggedOut || op == null) {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.account_circle_outlined),
-              SizedBox(width: 8),
-              Text('Operator Sign In'),
-            ],
-          ),
-          content: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'You are currently signed out of the QA Portal operator session.',
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Connect to resume operator access using the configured environment credentials.',
-                  style: Theme.of(ctx).textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton.icon(
-              icon: const Icon(Icons.login_rounded),
-              label: const Text('Sign In as Operator'),
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await context.read<_ShellCubit>().login();
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Operator session restored')),
-                  );
-                }
-              },
-            ),
-          ],
-        ),
-      );
+      redirectToCentralLogin();
       return;
     }
 

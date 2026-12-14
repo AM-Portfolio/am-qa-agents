@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/api/friendly_api_error.dart';
 import '../../../../core/config/portal_config.dart';
+import '../../../../core/config/portal_runtime.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/network/json_lists.dart';
 import '../../../execute/data/execute_repository.dart';
@@ -899,6 +900,10 @@ class SpecsCubit extends Cubit<SpecsState>
         clearTryToken: true,
       ),
     );
+    // Align Contabo dig Contabo dig API host with AM env (preprod ≠ dig Contabo dig Contabo dig).
+    if (getIt.isRegistered<PortalRuntime>()) {
+      getIt<PortalRuntime>().syncAmEnvironment(env);
+    }
     // Dig/dev must not keep a prod JWT (JWKS kid mismatch → subscription 500).
     await _ensureToken(force: true);
     try {

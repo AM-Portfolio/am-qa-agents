@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/api/friendly_api_error.dart';
+import '../../../../core/config/portal_runtime.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/network/json_lists.dart';
 import '../../../../core/router/app_router.dart';
@@ -177,6 +178,9 @@ class ServicesCubit extends Cubit<ServicesState> {
 
   Future<void> setEnvironment(String env) async {
     emit(state.copyWith(environment: env));
+    if (getIt.isRegistered<PortalRuntime>()) {
+      getIt<PortalRuntime>().syncAmEnvironment(env);
+    }
     final svc = state.selectedService;
     if (svc != null) await selectService(svc);
   }

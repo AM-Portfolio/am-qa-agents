@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/api/friendly_api_error.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/json_lists.dart';
@@ -160,7 +161,7 @@ class ProfilesCubit extends Cubit<ProfilesState> {
         ),
       );
     } catch (e) {
-      emit(state.copyWith(loading: false, error: e.toString()));
+      emit(state.copyWith(loading: false, error: friendlyApiError(e)));
     }
   }
 
@@ -175,7 +176,7 @@ class ProfilesCubit extends Cubit<ProfilesState> {
       }
       emit(state.copyWith(loading: false, selected: cfg));
     } catch (e) {
-      emit(state.copyWith(loading: false, error: e.toString()));
+      emit(state.copyWith(loading: false, error: friendlyApiError(e)));
     }
   }
 
@@ -256,7 +257,7 @@ class ProfilesCubit extends Cubit<ProfilesState> {
         ),
       );
     } catch (e) {
-      emit(state.copyWith(targetHint: e.toString()));
+      emit(state.copyWith(targetHint: friendlyApiError(e)));
     }
   }
 
@@ -298,7 +299,7 @@ class ProfilesCubit extends Cubit<ProfilesState> {
       emit(state.copyWith(running: false));
       return '${out['id'] ?? out['run_id'] ?? ''}';
     } catch (e) {
-      emit(state.copyWith(running: false, error: e.toString()));
+      emit(state.copyWith(running: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -350,7 +351,7 @@ class ProfilesCubit extends Cubit<ProfilesState> {
       await load();
       emit(state.copyWith(saving: false));
     } catch (e) {
-      emit(state.copyWith(saving: false, error: e.toString()));
+      emit(state.copyWith(saving: false, error: friendlyApiError(e)));
     }
   }
 
@@ -733,9 +734,10 @@ class _ProfilesViewState extends State<_ProfilesView> {
                                       child: Text(state.saving ? 'Saving…' : 'Save'),
                                     ),
                                     if (state.selected!['id'] != null)
-                                      OutlinedButton(
+                                      OutlinedButton.icon(
                                         onPressed: () => _confirmDelete(context),
-                                        child: const Text('Delete'),
+                                        icon: const Icon(Icons.delete_outline, size: 18),
+                                        label: const Text('Delete'),
                                       ),
                                     if (state.selected!['id'] != null)
                                       FilledButton.icon(

@@ -132,7 +132,9 @@ class _EnvironmentsBodyState extends State<_EnvironmentsBody> {
             Text('Environments', style: theme.textTheme.titleLarge),
             const SizedBox(height: 4),
             Text(
-              'Connection, AM environment, and workspace variables',
+              'Connection is the QA agent host. AM env preprod/prod switches to '
+              'am-preprod.asrax.in / am.asrax.in so Contabo dig (am-dev) is not '
+              'used by mistake. Local stays on :8150.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -161,6 +163,12 @@ class _EnvironmentsBodyState extends State<_EnvironmentsBody> {
                       setState(() {
                         _connectionId = p.id;
                         _customBase.text = p.apiBase;
+                        // Keep AM env aligned with the Contabo dig Contabo dig
+                        // host so "Preprod" does not keep calling dig Contabo dig Contabo dig.
+                        if (p.id != ConnectionPreset.local.id) {
+                          _environment =
+                              ConnectionPreset.amEnvironmentFor(p);
+                        }
                       });
                     },
                   ),
@@ -178,7 +186,7 @@ class _EnvironmentsBodyState extends State<_EnvironmentsBody> {
                   ConnectionPreset.byId(_connectionId) != null,
               decoration: const InputDecoration(
                 labelText: 'API base',
-                hintText: 'https://am-dev.asrax.in/qa',
+                hintText: 'https://qa-dev.asrax.in/qa',
                 border: OutlineInputBorder(),
                 isDense: true,
               ),
@@ -198,8 +206,34 @@ class _EnvironmentsBodyState extends State<_EnvironmentsBody> {
                 ButtonSegment(value: 'prod', label: Text('prod')),
               ],
               selected: {_environment},
-              onSelectionChanged: (s) =>
-                  setState(() => _environment = s.first),
+              onSelectionChanged: (s) {
+                final env = s.first;
+                setState(() {
+                  _environment = env;
+                  final current = ConnectionPreset.byId(_connectionId);
+                  final next = ConnectionPreset.forAmEnvironment(
+                    env,
+                    current: current,
+                  );
+                  // Local stays local; remote env switches Contabo dig Contabo dig API host.
+                  if (_connectionId != 'custom' &&
+                      current?.id != ConnectionPreset.local.id) {
+                    _connectionId = next.id;
+                    _customBase.text = next.apiBase;
+                  } else if (_connectionId != 'custom' &&
+                      current?.id == ConnectionPreset.local.id) {
+                    // still local agent; env query only
+                  } else if (_connectionId == 'custom') {
+                    // If custom base looks like a known Contabo dig Contabo dig host, rewrite.
+                    final matched = ConnectionPreset.byApiBase(_customBase.text);
+                    if (matched != null &&
+                        matched.id != ConnectionPreset.local.id) {
+                      _connectionId = next.id;
+                      _customBase.text = next.apiBase;
+                    }
+                  }
+                });
+              },
             ),
             const SizedBox(height: 16),
             Row(
