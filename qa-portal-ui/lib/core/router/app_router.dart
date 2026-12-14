@@ -4,18 +4,24 @@ import 'package:go_router/go_router.dart';
 import '../auth/auth_service.dart';
 import '../../features/auth/presentation/pages/callback_page.dart';
 import '../../features/auth/presentation/pages/portal_login_page.dart';
+import '../../features/datasets/presentation/pages/datasets_page.dart';
+import '../../features/flows/presentation/pages/flows_page.dart';
 import '../../features/profiles/presentation/pages/profiles_page.dart';
 import '../../features/runs/presentation/pages/run_detail_page.dart';
 import '../../features/runs/presentation/pages/runs_page.dart';
+import '../../features/services/presentation/pages/services_page.dart';
 import '../../features/shell/presentation/pages/operator_shell.dart';
 import '../../features/specs/presentation/pages/specs_page.dart';
 import '../../features/ui_flows/presentation/pages/ui_flows_page.dart';
 
 abstract final class AppRoutes {
+  static const services = '/services';
   static const login = '/login';
   static const runs = '/runs';
   static const profiles = '/profiles';
   static const specs = '/specs';
+  static const datasets = '/datasets';
+  static const flows = '/flows';
   static const uiFlows = '/ui-flows';
   static const callback = '/callback';
 }
@@ -127,6 +133,24 @@ GoRouter createPortalRouter() {
             path: AppRoutes.specs,
             pageBuilder: (context, state) => const NoTransitionPage(
               child: SpecsPage(),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.services,
+            pageBuilder: (context, state) => const NoTransitionPage(
+              child: ServicesPage(),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.datasets,
+            pageBuilder: (context, state) => const NoTransitionPage(
+              child: DatasetsPage(),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.flows,
+            pageBuilder: (context, state) => const NoTransitionPage(
+              child: FlowsPage(),
             ),
           ),
           GoRoute(
