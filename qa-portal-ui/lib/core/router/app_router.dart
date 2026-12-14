@@ -1,3 +1,4 @@
+import 'package:am_design_system/am_design_system.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 
@@ -23,6 +24,8 @@ abstract final class AppRoutes {
   static const datasets = '/datasets';
   static const flows = '/flows';
   static const uiFlows = '/ui-flows';
+  static const account = '/account';
+  static const profile = '/profile';
   static const callback = '/callback';
 }
 
@@ -157,6 +160,24 @@ GoRouter createPortalRouter() {
             path: AppRoutes.uiFlows,
             pageBuilder: (context, state) => const NoTransitionPage(
               child: UiFlowsPage(),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.account,
+            pageBuilder: (context, state) => NoTransitionPage(
+              child: AmUserAccountView(
+                showScaffold: false,
+                onSignOut: () => GetIt.I<QaAuthService>().logout(),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.profile,
+            pageBuilder: (context, state) => NoTransitionPage(
+              child: AmUserAccountView(
+                showScaffold: false,
+                onSignOut: () => GetIt.I<QaAuthService>().logout(),
+              ),
             ),
           ),
         ],
