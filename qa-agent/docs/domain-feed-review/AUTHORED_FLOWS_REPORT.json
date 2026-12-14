@@ -1,0 +1,92 @@
+[
+  {
+    "id": "FLOW_MARKET_WATCHLIST_TO_LTP",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_MARKET_INDEX_QUOTE_CLUSTER",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_MARKET_SEARCH_TO_FUNDAMENTALS",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_MARKET_OPEN_IPO_TO_DETAIL",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_MARKET_MF_DETAIL_TO_HISTORY",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_MARKET_WATCHLIST_CREATE_TO_ITEMS",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_NEWS_HEALTH_TO_AFFAIRS",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_NEWS_HOLDINGS",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_PARSER_LIST_JOBS",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_PORTFOLIO_LIST_TO_HOLDINGS",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_PORTFOLIO_BASKET_CATALOG",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_ANALYSIS_ALLOCATION_TO_MOVERS",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_TRADE_REPLAY_DATE_RANGE",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_OMS_HEALTH_TO_WALLETS",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_OMS_WALLET_TO_POSITIONS",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_SUBSCRIPTION_PLANS_TO_ME",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_XD_PARSER_TO_PORTFOLIO",
+    "http": 200,
+    "ok": true
+  },
+  {
+    "id": "FLOW_XD_MARKET_TO_PORTFOLIO_HOLDINGS",
+    "http": 200,
+    "ok": true
+  }
+]
