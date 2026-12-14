@@ -14,9 +14,7 @@ def test_verify_passes_stub_pack():
     import asyncio
 
     os.environ["QA_AGENT_UI_OPTIONAL"] = "true"
-    pack = asyncio.get_event_loop().run_until_complete(
-        collect_comparison_pack(services=["Market Data"])
-    )
+    pack = asyncio.run(collect_comparison_pack(services=["Market Data"]))
     pack = annotate_deltas(pack)
     v = post_test_verify(
         smoke={"skipped": True, "status": "COMPLETED"},

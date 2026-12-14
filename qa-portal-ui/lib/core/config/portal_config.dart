@@ -17,7 +17,7 @@ class PortalConfig {
   static const desktopDefaultApiBase = 'http://localhost:8150';
 
   factory PortalConfig.fromEnvironment() {
-    const api = String.fromEnvironment('API_BASE', defaultValue: '');
+    const api = String.fromEnvironment('API_BASE', defaultValue: 'http://localhost:8130');
     const root = String.fromEnvironment('ROOT_PATH', defaultValue: '');
     if (api.isNotEmpty) {
       return PortalConfig(

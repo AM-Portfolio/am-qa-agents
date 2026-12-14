@@ -1,13 +1,16 @@
-# amctl-compatible deploy → am-apps-{dev|preprod|prod}
-# Inputs match amctl dispatch_direct_deploy: service, environment, image_tag
-
+# Manual Contabo Argo deploy for all supported environments.
+# Build/publish is handled by qa-agent.yml because the image includes a
+# generated Flutter portal bundle from am-modern-ui. Deployment follows the
+# same central am-pipelines/Argo path used by am-gateways:
+#   dev/preprod -> set-image-tag pin + Argo sync/wait
+#   prod        -> promote-to-prod pin + Argo sync/wait
 name: Deploy — qa-agent
 
 on:
   workflow_dispatch:
     inputs:
       service:
-        description: "Service / release name (amctl)"
+        description: "Service / Argo application base name"
         required: false
         default: "am-qa-agents"
         type: string
@@ -21,20 +24,77 @@ on:
           - preprod
           - prod
       image_tag:
-        description: "Docker image tag (e.g. local-abc1234 or latest)"
+        description: "Published GHCR image tag"
         required: true
-        default: "latest"
+        default: ""
         type: string
+
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   deploy:
     name: Deploy qa-agent → ${{ github.event.inputs.environment }}
-    uses: AM-Portfolio/am-pipelines/.github/workflows/central-deploy.yml@main
-    with:
-      service_name: ${{ github.event.inputs.service || 'am-qa-agents' }}
-      working_directory: "qa-agent"
-      language: "python"
-      environment: ${{ github.event.inputs.environment }}
-      image_tag: ${{ github.event.inputs.image_tag }}
-      namespace: ${{ github.event.inputs.environment == 'prod' && 'am-apps-prod' || (github.event.inputs.environment == 'dev' && 'am-apps-dev' || 'am-apps-preprod') }}
-    secrets: inherit
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    steps:
+      - name: Checkout centralized AM pipeline scripts
+        uses: actions/checkout@v4
+        with:
+          repository: AM-Portfolio/am-pipelines
+          path: am-pipelines-repo
+          ref: main
+          token: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Resolve image tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG_IN: ${{ github.event.inputs.image_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$TAG_IN"
+          if [[ -z "$TAG" ]]; then
+            RAW=$(gh api "repos/AM-Portfolio/am-gitops/contents/preprod/image-tags/am-qa-agents.yaml" \
+              -H "Accept: application/vnd.github.raw")
+            TAG=$(echo "$RAW" | sed -n 's/.*tag:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+          fi
+          if [[ -z "$TAG" ]]; then
+            echo "::error::No image tag. Pass image_tag or ensure the preprod pin exists."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy and verify dev/preprod
+        if: github.event.inputs.environment == 'dev' || github.event.inputs.environment == 'preprod'
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          INPUT_SERVICE_NAME: am-qa-agents
+          INPUT_ENVIRONMENT: ${{ github.event.inputs.environment }}
+          INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x am-pipelines-repo/scripts/ci/argo-api-lib.sh
+          chmod +x am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
+          am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
+
+      - name: Promote and verify prod
+        if: github.event.inputs.environment == 'prod'
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          INPUT_SERVICE_NAME: am-qa-agents
+          INPUT_ENVIRONMENT: prod
+          INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x am-pipelines-repo/scripts/ci/argo-api-lib.sh
+          chmod +x am-pipelines-repo/scripts/ci/argo-promote-and-wait.sh
+          am-pipelines-repo/scripts/ci/argo-promote-and-wait.sh

@@ -20,6 +20,7 @@ dependencies:
   shared_preferences: ^2.3.0
   archive: ^3.6.1
   path: ^1.9.0
+  crypto: ^3.0.6
   am_design_system:
     path: ../../am-modern-ui/am_design_system
   node_flow: ^0.2.2
@@ -35,3 +36,5 @@ dependency_overrides:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/app_icon_new.jpg
