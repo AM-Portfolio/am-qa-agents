@@ -140,58 +140,9 @@ class OperatorShell extends StatelessWidget {
       return;
     }
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Profile & Settings'),
-        content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: CircleAvatar(
-                  backgroundColor:
-                      Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.2),
-                  child: Text(
-                    () {
-                      final name =
-                          '${op['display_name'] ?? op['email'] ?? 'O'}';
-                      return name.isEmpty ? 'O' : name[0].toUpperCase();
-                    }(),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-                title: Text('${op['display_name'] ?? 'Operator'}'),
-                subtitle: Text('${op['email'] ?? '—'}'),
-              ),
-              const Divider(),
-              Text('User id: ${op['user_id'] ?? '—'}'),
-              const SizedBox(height: 8),
-              Text(
-                'QA portal uses SPT operator credentials from api-load (.env). '
-                'Theme toggle is on the sidebar.',
-                style: Theme.of(ctx).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent),
-            onPressed: () {
-              Navigator.pop(ctx);
-              _handleLogout(context);
-            },
-            child: const Text('Sign Out'),
-          ),
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-        ],
-      ),
-    );
+    if (context.mounted) {
+      context.go(AppRoutes.account);
+    }
   }
 
   @override

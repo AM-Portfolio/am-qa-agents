@@ -141,9 +141,9 @@ class QaAuthService {
   void redirectToCentralLogin() {
     // Modern UI authenticates the operator, then returns to /qa/ui/?qa_sso=1
     // with a short-lived AM handoff for central-session.
+    final returnUrl = '${Uri.base.origin}/qa/ui/?qa_sso=1';
     final query = <String, String>{
-      'redirect': '/qa/ui/',
-      'qa_sso': '1',
+      'redirect': returnUrl,
     };
     final Uri loginUri;
     if (_centralLoginUrl.isNotEmpty) {
@@ -153,10 +153,15 @@ class QaAuthService {
         queryParameters: {...base.queryParameters, ...query},
       );
     } else {
+      final host = Uri.base.host.toLowerCase();
+      final authHost = host == 'qa.asrax.in' || host == 'am.asrax.in'
+          ? 'am.asrax.in'
+          : host.contains('preprod')
+              ? 'am-preprod.asrax.in'
+              : 'am-dev.asrax.in';
       loginUri = Uri(
-        scheme: Uri.base.scheme,
-        host: Uri.base.host,
-        port: Uri.base.hasPort ? Uri.base.port : null,
+        scheme: 'https',
+        host: authHost,
         path: '/login',
         queryParameters: query,
       );

@@ -1,0 +1,65 @@
+# Base values for am-pipelines universal-chart (am-qa-portal-ui).
+# Env overlays: values.dev.yaml | values.preprod.yaml | values.prod.yaml | values.dr.yaml
+
+replicaCount: 1
+port: 8080
+service:
+  port: 8080
+healthPath: /qa/ui/
+language: flutter
+
+# Static nginx SPA — no Vault CSI required.
+global:
+  image:
+    registry: ghcr.io/am-portfolio
+    pullPolicy: Always
+    imagePullSecrets:
+      - name: regcred
+      - name: ghcr-creds
+      - name: github-registry-secret
+  vault:
+    enabled: false
+    csi:
+      enabled: false
+    serviceAccountName: ""
+
+image:
+  repository: am-qa-agents/am-qa-portal-ui
+  pullPolicy: Always
+  tag: "latest"
+
+security:
+  automountServiceAccountToken: false
+
+probes:
+  port: 8080
+  startup:
+    path: /qa/ui/
+    failureThreshold: 18
+    periodSeconds: 5
+  liveness:
+    path: /qa/ui/
+  readiness:
+    path: /qa/ui/
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 32Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+ingress:
+  enabled: true
+  className: "traefik"
+  annotations:
+    kubernetes.io/ingress.class: "traefik"
+    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
+    # Higher than am-qa-agents (/qa priority 100) so /qa/ui hits nginx, not Python.
+    traefik.ingress.kubernetes.io/router.priority: "200"
+
+vault:
+  enabled: false
+  csi:
+    enabled: false
