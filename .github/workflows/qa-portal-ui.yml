@@ -52,6 +52,14 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Generate shared Flutter sources (am_design_system, am_auth_ui)
+        run: |
+          for pkg in am-modern-ui/am_common am-modern-ui/am_design_system am-modern-ui/am_auth_ui; do
+            if [ -f "${pkg}/pubspec.yaml" ] && grep -q "build_runner" "${pkg}/pubspec.yaml"; then
+              (cd "${pkg}" && flutter pub get && dart run build_runner build --delete-conflicting-outputs)
+            fi
+          done
+
       - name: Flutter pub get & build web
         working-directory: am-qa-agents/qa-portal-ui
         run: |
