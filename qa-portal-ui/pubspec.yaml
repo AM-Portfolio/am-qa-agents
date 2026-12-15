@@ -4,7 +4,7 @@ publish_to: "none"
 version: 0.1.0+1
 
 environment:
-  sdk: ^3.5.0
+  sdk: ^3.10.1
 
 dependencies:
   flutter:
@@ -23,6 +23,14 @@ dependencies:
   crypto: ^3.0.6
   am_design_system:
     path: ../../am-modern-ui/am_design_system
+  am_auth_ui:
+    path: ../../am-modern-ui/am_auth_ui
+  am_user_ui:
+    path: ../../am-modern-ui/am_user_ui
+  am_common:
+    path: ../../am-modern-ui/am_common
+  am_library:
+    path: ../../am-modern-ui/am_library
   node_flow: ^0.2.2
 
 dev_dependencies:

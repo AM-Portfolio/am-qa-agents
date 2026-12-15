@@ -1,4 +1,4 @@
-import 'package:am_design_system/am_design_system.dart';
+import 'package:am_user_ui/am_user_ui.dart' as user_ui;
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 
@@ -26,6 +26,9 @@ abstract final class AppRoutes {
   static const uiFlows = '/ui-flows';
   static const account = '/account';
   static const profile = '/profile';
+  static const sessions = '/sessions';
+  static const privacyPolicy = '/privacy-policy';
+  static const termsOfService = '/terms-of-service';
   static const callback = '/callback';
 }
 
@@ -164,20 +167,56 @@ GoRouter createPortalRouter() {
           ),
           GoRoute(
             path: AppRoutes.account,
-            pageBuilder: (context, state) => NoTransitionPage(
-              child: AmUserAccountView(
-                showScaffold: false,
-                onSignOut: () => GetIt.I<QaAuthService>().logout(),
-              ),
-            ),
+            pageBuilder: (context, state) {
+              final user = GetIt.I<QaAuthService>().currentUser;
+              return NoTransitionPage(
+                child: user_ui.ProfileSettingsPage(
+                  userId: user?.email ?? user?.username ?? 'operator',
+                  email: user?.email,
+                  displayName: user?.username,
+                  onOpenActiveSessions: () => context.go(AppRoutes.sessions),
+                  onOpenPrivacyPolicy: () =>
+                      context.go(AppRoutes.privacyPolicy),
+                  onOpenTermsOfService: () =>
+                      context.go(AppRoutes.termsOfService),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: AppRoutes.profile,
-            pageBuilder: (context, state) => NoTransitionPage(
-              child: AmUserAccountView(
-                showScaffold: false,
-                onSignOut: () => GetIt.I<QaAuthService>().logout(),
-              ),
+            pageBuilder: (context, state) {
+              final user = GetIt.I<QaAuthService>().currentUser;
+              return NoTransitionPage(
+                child: user_ui.ProfileSettingsPage(
+                  userId: user?.email ?? user?.username ?? 'operator',
+                  email: user?.email,
+                  displayName: user?.username,
+                  onOpenActiveSessions: () => context.go(AppRoutes.sessions),
+                  onOpenPrivacyPolicy: () =>
+                      context.go(AppRoutes.privacyPolicy),
+                  onOpenTermsOfService: () =>
+                      context.go(AppRoutes.termsOfService),
+                ),
+              );
+            },
+          ),
+          GoRoute(
+            path: AppRoutes.sessions,
+            pageBuilder: (context, state) => const NoTransitionPage(
+              child: user_ui.ActiveSessionsPage(),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.privacyPolicy,
+            pageBuilder: (context, state) => const NoTransitionPage(
+              child: user_ui.PrivacyPolicyPage(),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.termsOfService,
+            pageBuilder: (context, state) => const NoTransitionPage(
+              child: user_ui.TermsOfServicePage(),
             ),
           ),
         ],

@@ -64,6 +64,14 @@ ingress:
         - path: /ui-test
           pathType: Prefix
         # /qa/ui served by separate am-qa-portal-ui-dev (priority 200)
+    - host: qa-dev.asrax.in
+      paths:
+        - path: /qa
+          pathType: Prefix
+        - path: /spt-poc
+          pathType: Prefix
+        - path: /ui-test
+          pathType: Prefix
 
 env:
   APP_ENV: dev
@@ -75,7 +83,7 @@ env:
   KEYCLOAK_REALM: "am-qa-agents-dev"
   KEYCLOAK_ISSUER: "https://auth.asrax.in/realms/am-qa-agents-dev"
   KEYCLOAK_QA_CLIENT_ID: "am-qa-portal-client"
-  KEYCLOAK_QA_REDIRECT_URI: "https://am-dev.asrax.in/qa/ui/callback"
+  KEYCLOAK_QA_REDIRECT_URI: "https://qa-dev.asrax.in/qa/ui/callback"
   CENTRAL_LOGIN_URL: "https://am-dev.asrax.in/login"
   # QA access is granted through the QA realm's federated AM Dev login.
   # Do not allow the central-session bypass to create QA portal sessions.

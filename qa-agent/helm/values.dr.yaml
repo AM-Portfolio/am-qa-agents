@@ -1,0 +1,55 @@
+# DR — am-qa-agents (am-agents-dr)
+environment: dr
+replicaCount: 1
+
+vault:
+  enabled: true
+  secretPaths:
+    otel:
+      path: "apps/data/dr/infra/observability"
+    observability:
+      path: "apps/data/dr/services/am-mcp-gateway"
+    llm-api-keys:
+      path: "apps/data/dr/services/am-mcp-gateway"
+    identity-oidc:
+      path: "apps/data/dr/services/am-identity"
+    qa-agent:
+      path: "apps/data/dr/services/am-qa-agents"
+
+ingress:
+  enabled: true
+  className: "traefik"
+  annotations:
+    kubernetes.io/ingress.class: "traefik"
+    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
+    traefik.ingress.kubernetes.io/router.priority: "100"
+  hosts:
+    - host: am-dr.asrax.in
+      paths:
+        - path: /qa
+          pathType: Prefix
+        - path: /spt-poc
+          pathType: Prefix
+        - path: /ui-test
+          pathType: Prefix
+    - host: qa-dr.asrax.in
+      paths:
+        - path: /qa
+          pathType: Prefix
+        - path: /spt-poc
+          pathType: Prefix
+        - path: /ui-test
+          pathType: Prefix
+
+env:
+  APP_ENV: dr
+  QA_AGENT_ENV: dr
+  DEFAULT_ENVIRONMENT: dr
+  ROOT_PATH: /qa
+  LOG_LEVEL: WARN
+  QA_AGENT_HITL_AUTO_APPROVE: "false"
+  QA_AGENT_LLM_ENABLED: "false"
+  TEMPORAL_NAMESPACE: qa-agent
+  GNX_MCP_URL: ""
+  SPT_PUBLIC_BASE_URL: "https://am-dr.asrax.in/qa"
+  SPT_PORTAL_FLUTTER: "false"
