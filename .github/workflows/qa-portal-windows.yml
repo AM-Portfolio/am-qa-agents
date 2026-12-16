@@ -35,9 +35,18 @@ jobs:
           path: am-modern-ui
           token: ${{ secrets.GITHUB_PAT || secrets.GITHUB_TOKEN }}
 
+      - name: Read shared Flutter version (am-modern-ui/.flutter-version)
+        id: flutter_pin
+        shell: bash
+        run: |
+          v=""
+          [[ -f am-modern-ui/.flutter-version ]] && v="$(tr -d '[:space:]' < am-modern-ui/.flutter-version)"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ steps.flutter_pin.outputs.version }}
           cache: true
 
       - name: Setup .NET
