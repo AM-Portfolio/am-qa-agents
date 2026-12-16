@@ -60,3 +60,4 @@ env:
   GNX_MCP_URL: "https://gitnexus.asrax.in"
   KEYCLOAK_TOKEN_URL: "http://auth.munish.org/auth/realms/am-preprod-realm/protocol/openid-connect/token"
   SPT_PUBLIC_BASE_URL: "https://am-preprod.asrax.in/qa"
+  SPT_PORTAL_FLUTTER: "false"

@@ -1,0 +1,82 @@
+# Local Kind dig/dev agents fallback (am-agents-local).
+# Local Kind: QA host qa-dev.asrax.in (UI + /qa API same origin).
+# Vault CSI off — inject secrets via values.local.secret.yaml or K8s Secret.
+#
+#   helm upgrade --install am-qa-agents <universal-chart> \
+#     -n am-agents-local -f values.yaml -f values.local.yaml \
+#     -f values.local.secret.yaml
+environment: local
+replicaCount: 1
+
+vault:
+  enabled: false
+
+image:
+  repository: am-qa-agents/am-qa-agents
+
+global:
+  vault:
+    enabled: false
+  image:
+    tag: local-b17c473-1794174533
+    pullPolicy: IfNotPresent
+    imagePullSecrets: []
+
+ingress:
+  enabled: true
+  className: "nginx"
+  # Clear dig Traefik annotation from values.yaml (conflicts with ingressClassName=nginx).
+  annotations:
+    kubernetes.io/ingress.class: "nginx"
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    nginx.ingress.kubernetes.io/proxy-body-size: "32m"
+  hosts:
+    - host: qa-dev.asrax.in
+      paths:
+        - path: /qa
+          pathType: Prefix
+        - path: /spt-poc
+          pathType: Prefix
+        - path: /ui-test
+          pathType: Prefix
+  tls:
+    - secretName: qa-dev-asrax-in-tls
+      hosts:
+        - qa-dev.asrax.in
+
+# Soft resources for laptop Kind
+resources:
+  limits:
+    cpu: "1"
+    memory: 2Gi
+  requests:
+    cpu: 200m
+    memory: 512Mi
+
+env:
+  APP_ENV: local
+  QA_AGENT_ENV: local
+  APP_NAME: am-qa-agents
+  DEFAULT_ENVIRONMENT: local
+  ROOT_PATH: /qa
+  LOG_LEVEL: INFO
+  # Worker optional on laptop until Temporal exists locally
+  QA_AGENT_WORKER_ENABLED: "0"
+  TEMPORAL_NAMESPACE: qa-agent
+  TEMPORAL_TASK_QUEUE: "qa-agent-release-local-v1"
+  QA_AGENT_SKIP_OBSERVE: "true"
+  QA_AGENT_OBSERVE_FORCE_TEMPLATE: "true"
+  SPT_CATALOG_EXTERNAL: "/catalog-external"
+  SPT_PUBLIC_BASE_URL: "https://qa-dev.asrax.in/qa"
+  SPT_UI_TEST_AGENT_URL: "http://127.0.0.1:8150"
+  UI_TEST_AGENT_URL: "http://127.0.0.1:8150"
+  UI_TEST_AGENT_BASE_URL: "http://127.0.0.1:8150"
+  SPT_PORTAL_FLUTTER: "false"
+  QA_AGENT_SPT_ITERATIONS: "1"
+  QA_AGENT_API_LOAD_ITERATIONS: "1"
+  QA_AGENT_SPT_VUS: "1"
+  QA_AGENT_API_LOAD_VUS: "1"
+  # Point at dig/preprod HTTP if needed; empty/skip when dig down
+  FIN_AGENT_BASE_URL: ""
+  TOOL_AGENT_BASE_URL: ""
+  GNX_MCP_URL: "https://gitnexus.asrax.in"
