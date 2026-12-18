@@ -57,4 +57,5 @@ env:
   QA_AGENT_LLM_ENABLED: "false"
   TEMPORAL_NAMESPACE: qa-agent
   GNX_MCP_URL: ""
+  SPT_CATALOG_EXTERNAL: "/catalog-external,/app/qa-agent/catalog-external"
   SPT_PUBLIC_BASE_URL: "https://am.asrax.in/qa"
