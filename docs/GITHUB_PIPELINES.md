@@ -4,7 +4,8 @@ Canonical repo: https://github.com/AM-Portfolio/am-qa-agents
 
 | Package / path | Workflow file | Display name | Image |
 |----------------|---------------|--------------|-------|
-| `qa-agent/**`, `qa-portal-ui/**`, `pyproject.toml` | `qa-agent.yml` | QA Agents Publish (central) | `am-qa-agents` |
+| `qa-agent/**`, `pyproject.toml` | `qa-agent.yml` | QA Agents Publish (central) | `am-qa-agents` |
+| `qa-portal-ui/**` | `qa-portal-ui.yml` | QA Portal UI Publish (central) | `am-qa-portal-ui` |
 | manual | `deploy-qa-agent.yml` | Deploy — qa-agent | `am-qa-agents` |
 
 ## Central release graph
@@ -13,10 +14,12 @@ Canonical repo: https://github.com/AM-Portfolio/am-qa-agents
 `AM-Portfolio/am-pipelines` workflow:
 
 1. Security scans.
-2. Checkout `am-modern-ui`, generate design-system sources, and build the Flutter portal.
-3. Build and push the QA Agents image to GHCR.
-4. Vulnerability scan.
-5. GitHub Environment approvals and Contabo Argo promotion for dev, preprod, and prod.
+2. Build and push the Python QA Agents image to GHCR (no Flutter bake).
+3. Vulnerability scan.
+4. GitHub Environment approvals and Contabo Argo promotion for dev, preprod, and prod.
+
+Flutter portal builds live only in `qa-portal-ui.yml` → `am-qa-portal-ui`.
+Runtime uses the separate nginx portal image (`SPT_PORTAL_FLUTTER=false` in helm).
 
 ## Manual environment promotion
 
