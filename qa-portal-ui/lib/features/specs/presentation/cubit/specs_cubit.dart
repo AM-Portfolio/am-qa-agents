@@ -6,13 +6,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../../../core/api/friendly_api_error.dart';
 import '../../../../core/config/portal_config.dart';
 import '../../../../core/config/portal_runtime.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/network/json_lists.dart';
 import '../../../execute/data/execute_repository.dart';
-import '../../../flows/data/flows_repository.dart';
 import '../../data/specs_repository.dart';
 import '../../domain/openapi_fill.dart';
 import '../../domain/try_draft.dart';
@@ -41,6 +39,10 @@ class SpecsCubit extends Cubit<SpecsState>
   final TryHistory history = TryHistory();
   /// Last picked Postman collection awaiting env merge / re-import.
   Map<String, dynamic>? pendingImportCollection;
+  /// Bumped on every [selectService] so stale ensure* responses are ignored.
+  int _loadGen = 0;
+  /// Service id for which /apis has completed (even if empty).
+  String? _apisFetchedFor;
 
   static String apiId(Map<String, dynamic> api, int index) =>
       '${api['id'] ?? api['operationId'] ?? index}';
@@ -172,6 +174,17 @@ class SpecsCubit extends Cubit<SpecsState>
     await loadSetApiIntoTry(pushHistory: false);
   }
 
+  bool _serviceHasRealApis(List<Map<String, dynamic>> apis) {
+    final real = apis.where((a) {
+      final aid = '${a['id'] ?? ''}';
+      return aid != 'health-fallback' && !aid.endsWith('.health-fallback');
+    }).toList();
+    if (real.isNotEmpty || apis.length > 1) return true;
+    if (apis.isEmpty) return false;
+    final only = '${apis.first['id'] ?? ''}';
+    return only != 'health-fallback';
+  }
+
   List<String> _orderServices(Iterable<String> ids) {
     final kept = ids.toList()..sort();
     if (kept.contains('am-subscription')) {
@@ -181,7 +194,71 @@ class SpecsCubit extends Cubit<SpecsState>
     return kept;
   }
 
-  Future<void> boot({String? initialService}) async {
+  /// Show catalog immediately, then prune services that return a confirmed empty
+  /// OpenAPI list. Timeouts/errors keep the service (slow sync must not hide it).
+  Future<void> _pruneEmptyServicesInBackground({
+    required List<String> ids,
+    required Map<String, String> labels,
+    required String env,
+  }) async {
+    if (ids.isEmpty) return;
+    // Parallel /apis on remotedev starves Specs (sync OpenAPI on the event loop)
+    // and Dio hits connectTimeout 45s with APIs (0). Skip prune when not local.
+    final base = dio.options.baseUrl.toLowerCase();
+    final remotedev = base.startsWith('https://') ||
+        base == '/qa' ||
+        base.startsWith('/qa/') ||
+        (base.isNotEmpty && !base.contains('localhost') && !base.contains('127.0.0.1'));
+    if (remotedev) return;
+
+    // Local Specs: still cap concurrency so selectService keeps a free slot.
+    const maxConcurrent = 2;
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (isClosed) return;
+    final empty = <String>{};
+    for (var i = 0; i < ids.length; i += maxConcurrent) {
+      final batch = ids.skip(i).take(maxConcurrent).toList(growable: false);
+      await Future.wait(
+        batch.map((id) async {
+          try {
+            final apis = await repo
+                .apis(id, environment: env)
+                .timeout(const Duration(seconds: 25));
+            if (!_serviceHasRealApis(apis)) empty.add(id);
+          } catch (_) {
+            // Keep on timeout/error — e.g. am-subscription OpenAPI sync is slow.
+          }
+        }),
+      );
+      if (isClosed) return;
+    }
+    if (empty.isEmpty) return;
+    final selected = state.selectedService;
+    final kept = _orderServices(
+      state.services.where((id) {
+        if (id == selected) return true;
+        // Never drop the preferred billing service on a transient empty probe.
+        if (id == 'am-subscription') return true;
+        return !empty.contains(id);
+      }),
+    );
+    if (kept.length == state.services.length) return;
+    emit(
+      state.copyWith(
+        services: kept,
+        serviceLabels: {
+          for (final id in kept) id: labels[id] ?? state.labelFor(id),
+        },
+      ),
+    );
+  }
+
+  Future<void> boot({
+    String? initialService,
+    SpecsNavMode? initialNavMode,
+    SpecsWorkspaceTab? initialTab,
+    String? initialPayloadVersion,
+  }) async {
     emit(state.copyWith(loading: true, error: null, message: null));
     try {
       Map<String, dynamic> health = const {};
@@ -212,6 +289,8 @@ class SpecsCubit extends Cubit<SpecsState>
           configs: configs,
           health: health,
           selectedService: prefer,
+          navMode: initialNavMode ?? SpecsNavMode.collections,
+          workspaceTab: initialTab ?? SpecsWorkspaceTab.test,
           message: ordered.isEmpty ? 'No workspace services registered.' : null,
           error: null,
         ),
@@ -219,9 +298,20 @@ class SpecsCubit extends Cubit<SpecsState>
       // ignore: unawaited_futures
       _ensureToken();
       if (prefer != null) {
-        // ignore: unawaited_futures
-        selectService(prefer);
+        await selectService(prefer);
+        // selectService already kicks tab/mode ensures; only hydrate deep-link version.
+        if (state.navMode == SpecsNavMode.datasets &&
+            initialPayloadVersion != null &&
+            initialPayloadVersion.isNotEmpty) {
+          await ensurePayloadVersion(initialPayloadVersion);
+        }
       }
+      // ignore: unawaited_futures
+      _pruneEmptyServicesInBackground(
+        ids: ordered,
+        labels: listed.labels,
+        env: state.environment,
+      );
     } catch (e) {
       emit(
         state.copyWith(
@@ -233,21 +323,168 @@ class SpecsCubit extends Cubit<SpecsState>
     }
   }
 
-  Future<void> _loadPayloadSets(String service, {bool resetVersion = false}) async {
+  void setNavMode(SpecsNavMode mode) {
+    if (state.navMode == mode) return;
+    emit(state.copyWith(navMode: mode));
+    if (mode == SpecsNavMode.datasets) {
+      // ignore: unawaited_futures
+      ensurePayloadSetList();
+    } else {
+      // ignore: unawaited_futures
+      ensureForWorkspaceTab(state.workspaceTab);
+    }
+  }
+
+  void setWorkspaceTab(SpecsWorkspaceTab tab) {
+    if (state.workspaceTab == tab) return;
+    emit(state.copyWith(workspaceTab: tab));
+    // ignore: unawaited_futures
+    ensureForWorkspaceTab(tab);
+  }
+
+  void setCollectionQuery(String q) =>
+      emit(state.copyWith(collectionQuery: q));
+
+  void setCollectionRuntimeFilter(String v) =>
+      emit(state.copyWith(collectionRuntimeFilter: v));
+
+  void setCollectionFacet(String v) =>
+      emit(state.copyWith(collectionFacet: v));
+
+  void setResourceQuery(String q) => emit(state.copyWith(resourceQuery: q));
+
+  void setResourceTypeFilter(String v) =>
+      emit(state.copyWith(resourceTypeFilter: v));
+
+  /// Tab/mode-scoped loader — only hits endpoints the active pane needs.
+  Future<void> ensureForWorkspaceTab(SpecsWorkspaceTab tab) async {
+    switch (tab) {
+      case SpecsWorkspaceTab.test:
+        await ensureApis();
+        await ensureTestDraft();
+      case SpecsWorkspaceTab.swagger:
+        await ensureOpenapiDoc();
+      case SpecsWorkspaceTab.mcp:
+        await ensureMcpTools();
+      case SpecsWorkspaceTab.sdk:
+        await ensureApis();
+        if (state.mcpTools.isEmpty) await ensureMcpTools();
+        if (state.openapiUrl == null) await ensureOpenapiDoc();
+      case SpecsWorkspaceTab.usecases:
+        await ensureOverview();
+    }
+  }
+
+  Future<void> ensureApis({bool force = false}) async {
+    final svc = state.selectedService;
+    if (svc == null) return;
+    if (state.apisLoading) return;
+    if (!force && (_apisFetchedFor == svc || state.apis.isNotEmpty)) return;
+    await selectService(svc);
+  }
+
+  Future<void> ensureTestDraft() async {
+    final api = state.selectedApi;
+    if (api == null) return;
+    if (state.draft.path.isNotEmpty) return;
+    await applyApiToDraft(api, pushHistory: false);
+  }
+
+  Future<void> ensureOpenapiDoc({bool force = false}) async {
+    final svc = state.selectedService;
+    if (svc == null) return;
+    if (!force && state.openapiDoc != null) return;
+    if (state.openapiLoading) return;
+    final gen = _loadGen;
+    emit(state.copyWith(openapiLoading: true));
+    try {
+      await _loadOpenapiDoc(svc);
+    } finally {
+      if (_loadGen == gen && state.selectedService == svc) {
+        emit(state.copyWith(openapiLoading: false));
+      }
+    }
+  }
+
+  Future<void> ensureMcpTools({bool force = false}) async {
+    final svc = state.selectedService;
+    if (svc == null) return;
+    if (!force && state.mcpTools.isNotEmpty) return;
+    if (state.mcpLoading) return;
+    final gen = _loadGen;
+    emit(state.copyWith(mcpLoading: true));
+    try {
+      await refreshOpenapiTools();
+    } catch (e) {
+      if (_loadGen == gen && state.selectedService == svc) {
+        emit(state.copyWith(message: 'OpenAPI tools unavailable: $e'));
+      }
+    } finally {
+      if (_loadGen == gen && state.selectedService == svc) {
+        emit(state.copyWith(mcpLoading: false));
+      }
+    }
+  }
+
+  Future<void> ensureOverview({bool force = false}) async {
+    if (!force && state.overview != null) return;
+    await loadOverview();
+  }
+
+  /// Version list only — does not hydrate rows until [ensurePayloadVersion].
+  Future<void> ensurePayloadSetList({bool resetVersion = false}) async {
+    final svc = state.selectedService;
+    if (svc == null) return;
+    if (state.payloadListLoading) return;
+    if (!resetVersion && state.payloadSets.isNotEmpty) return;
+    final gen = _loadGen;
+    emit(state.copyWith(payloadListLoading: true));
+    try {
+      await _loadPayloadSets(svc, resetVersion: resetVersion, hydrate: false);
+    } finally {
+      if (_loadGen == gen && state.selectedService == svc) {
+        emit(state.copyWith(payloadListLoading: false));
+      }
+    }
+  }
+
+  Future<void> ensurePayloadVersion(String? version) async {
+    final svc = state.selectedService;
+    if (svc == null || version == null || version.isEmpty) return;
+    final gen = _loadGen;
+    emit(
+      state.copyWith(
+        selectedPayloadVersion: version,
+        payloadRowsLoading: true,
+        clearPayloadApiIds: true,
+      ),
+    );
+    await _hydrateDataFromSet(svc, version);
+    if (_loadGen == gen && state.selectedService == svc) {
+      emit(state.copyWith(payloadRowsLoading: false));
+    }
+  }
+
+  Future<void> _loadPayloadSets(
+    String service, {
+    bool resetVersion = false,
+    bool hydrate = true,
+  }) async {
     try {
       final sets = await repo.payloadSets(service);
+      if (state.selectedService != service) return;
       String? version;
       if (!resetVersion) {
         version = state.selectedPayloadVersion;
       }
-      // Reset or pick active set for this service
+      // Reset or pick active set for this service (only when hydrating rows).
       final versions = sets
           .map((s) => '${s['version'] ?? s['id'] ?? ''}')
           .where((v) => v.isNotEmpty)
           .toSet();
       if (version == null || !versions.contains(version) || resetVersion) {
         version = null;
-        if (sets.isNotEmpty) {
+        if (hydrate && sets.isNotEmpty) {
           final active = sets.firstWhere(
             (s) => s['active'] == true || s['is_active'] == true,
             orElse: () => sets.first,
@@ -262,13 +499,16 @@ class SpecsCubit extends Cubit<SpecsState>
           selectedPayloadVersion: version,
           clearPayloadVersion: version == null,
           clearPayloadApiIds: true,
+          clearGenerate: !hydrate,
         ),
       );
+      if (!hydrate) return;
       await _hydrateDataFromSet(service, version);
       if (version != null && state.selectedApiId != null) {
         await loadSetApiIntoTry(pushHistory: false);
       }
     } catch (_) {
+      if (state.selectedService != service) return;
       emit(state.copyWith(
         payloadSets: const [],
         clearPayloadVersion: true,
@@ -393,12 +633,15 @@ class SpecsCubit extends Cubit<SpecsState>
 
   Future<void> selectService(String service) async {
     history.clear();
+    final gen = ++_loadGen;
+    _apisFetchedFor = null;
     emit(
       state.copyWith(
-        loading: true,
+        apisLoading: true,
         selectedService: service,
         selectedApiIds: const {},
         apis: const [],
+        payloadSets: const [],
         error: null,
         message: null,
         clearActionResult: true,
@@ -408,7 +651,6 @@ class SpecsCubit extends Cubit<SpecsState>
         clearMcpReport: true,
         clearCounts: true,
         clearOverview: true,
-        clearServiceFlows: true,
         clearGenerate: true,
         clearOpenapi: true,
         clearOpenapiUrl: true,
@@ -416,18 +658,24 @@ class SpecsCubit extends Cubit<SpecsState>
         clearPayloadVersion: true,
         canRevert: false,
         fileBytes: const {},
+        openapiLoading: false,
+        mcpLoading: false,
+        payloadListLoading: false,
+        payloadRowsLoading: false,
+        resourceQuery: '',
       ),
     );
     List<Map<String, dynamic>> apis = const [];
     try {
-      // Emit APIs as soon as they arrive so Specs is usable immediately.
+      // First-ready: paint APIs as soon as they arrive — no eager OpenAPI/tools/overview.
       apis = await repo.apis(service, environment: state.environment);
-      if (state.selectedService != service) return;
+      if (_loadGen != gen || state.selectedService != service) return;
+      _apisFetchedFor = service;
       final first = apis.isEmpty ? null : apis.first;
       final firstId = first == null ? null : apiId(first, 0);
       emit(
         state.copyWith(
-          loading: false,
+          apisLoading: false,
           apis: apis,
           selectedApiId: firstId,
           draft: TryDraft(authBearer: state.tryToken),
@@ -440,31 +688,22 @@ class SpecsCubit extends Cubit<SpecsState>
         ),
       );
 
-      // Secondary loads in parallel — each paints when ready.
-      // ignore: unawaited_futures
-      Future.wait<void>([
-        _loadOpenapiDoc(service),
-        refreshOpenapiTools().catchError((Object e) {
-          if (state.selectedService == service) {
-            emit(state.copyWith(message: 'OpenAPI tools unavailable: $e'));
-          }
-        }),
-        loadOverview(),
-        loadServiceFlows(),
-        _loadPayloadSets(service, resetVersion: true),
-        if (apis.isNotEmpty)
-          applyApiToDraft(apis.first, pushHistory: false).catchError((Object e) {
-            if (state.selectedService == service) {
-              emit(
-                state.copyWith(message: 'Could not load first API into Try: $e'),
-              );
-            }
-          }),
-      ]);
+      // Tab/mode-scoped body loads; MCP tools for secondary rail are first-ready (non-blocking).
+      if (state.navMode == SpecsNavMode.datasets) {
+        // ignore: unawaited_futures
+        ensurePayloadSetList(resetVersion: true);
+      } else {
+        // ignore: unawaited_futures
+        ensureMcpTools();
+        // ignore: unawaited_futures
+        ensureForWorkspaceTab(state.workspaceTab);
+      }
     } catch (e) {
+      if (_loadGen != gen || state.selectedService != service) return;
+      _apisFetchedFor = service;
       emit(
         state.copyWith(
-          loading: false,
+          apisLoading: false,
           apis: apis,
           error: e.toString(),
           message: 'Failed to load APIs for $service: $e',
@@ -542,56 +781,7 @@ class SpecsCubit extends Cubit<SpecsState>
       emit(
         state.copyWith(
           overviewLoading: false,
-          message: friendlyApiError(
-            e,
-            missingRouteHint:
-                'Use cases overview unavailable on this qa-agent build. '
-                'Open Datasets / Data tab, or switch Environments → Local.',
-          ),
-        ),
-      );
-    }
-  }
-
-  /// Authored flows for this service (`GET /api/flows?service=`). Soft-fails on Contabo dig.
-  Future<void> loadServiceFlows() async {
-    final svc = state.selectedService;
-    if (svc == null) return;
-    emit(state.copyWith(serviceFlowsLoading: true));
-    try {
-      if (!getIt.isRegistered<FlowsRepository>()) {
-        emit(state.copyWith(serviceFlowsLoading: false, serviceFlows: const []));
-        return;
-      }
-      var flows = await getIt<FlowsRepository>().listFlows(
-        service: svc,
-        limit: 50,
-      );
-      if (flows.isEmpty) {
-        flows = await getIt<FlowsRepository>().listFlows(
-          group: svc,
-          limit: 50,
-        );
-      }
-      if (state.selectedService != svc) return;
-      emit(
-        state.copyWith(
-          serviceFlowsLoading: false,
-          serviceFlows: flows,
-        ),
-      );
-    } catch (e) {
-      if (state.selectedService != svc) return;
-      emit(
-        state.copyWith(
-          serviceFlowsLoading: false,
-          serviceFlows: const [],
-          message: friendlyApiError(
-            e,
-            missingRouteHint:
-                'Flows API missing on this qa-agent (Contabo dig often 404). '
-                'Switch Environments → Local to see authored market/portfolio flows.',
-          ),
+          message: 'Use cases overview unavailable: $e',
         ),
       );
     }
@@ -927,6 +1117,12 @@ class SpecsCubit extends Cubit<SpecsState>
         // ignore: unawaited_futures
         selectService(pick);
       }
+      // ignore: unawaited_futures
+      _pruneEmptyServicesInBackground(
+        ids: ordered,
+        labels: listed.labels,
+        env: env,
+      );
     } catch (_) {
       final svc = state.selectedService;
       if (svc != null) {
@@ -1031,6 +1227,8 @@ class SpecsCubit extends Cubit<SpecsState>
       state.copyWith(
         selectedPayloadVersion: version,
         clearPayloadVersion: version == null,
+        payloadRowsLoading: version != null && version.isNotEmpty,
+        clearGenerate: version == null,
         specRevision: _specRevisionFor(
           service: svc ?? state.selectedService ?? 'none',
           docVersion: state.specRevision,
@@ -1039,9 +1237,13 @@ class SpecsCubit extends Cubit<SpecsState>
         ),
       ),
     );
-    if (svc != null) await _hydrateDataFromSet(svc, version);
+    if (svc != null && version != null && version.isNotEmpty) {
+      await ensurePayloadVersion(version);
+    } else if (svc != null) {
+      emit(state.copyWith(payloadRowsLoading: false));
+    }
     final api = state.selectedApi;
-    if (api != null) {
+    if (api != null && state.navMode == SpecsNavMode.collections) {
       await applyApiToDraft(api, pushHistory: false);
     }
     if (version != null) {

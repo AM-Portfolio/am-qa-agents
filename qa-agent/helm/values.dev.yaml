@@ -126,3 +126,25 @@ env:
   QA_AGENT_API_LOAD_ITERATIONS: "1"
   QA_AGENT_SPT_VUS: "1"
   QA_AGENT_API_LOAD_VUS: "1"
+
+# Durable DATA_DIR on dev: authored flows, credentials, schedules and payload sets
+# are JSON files under DATA_DIR (not in Postgres), so without a volume every restart
+# wipes them. The PVC is not templated by the universal chart; create it once with:
+#   kubectl -n am-agents-dev apply -f qa-agent/helm/dev-data-pvc.yaml
+# Helm replaces lists, so catalog-external is repeated here.
+extraVolumeMounts:
+  - name: catalog-external
+    mountPath: /catalog-external
+    readOnly: true
+  - name: qa-data
+    mountPath: /tmp/qa-agent-data
+
+extraVolumes:
+  - name: catalog-external
+    configMap:
+      name: spt-catalog-bundle
+      optional: true
+      defaultMode: 0444
+  - name: qa-data
+    persistentVolumeClaim:
+      claimName: am-qa-agents-dev-data

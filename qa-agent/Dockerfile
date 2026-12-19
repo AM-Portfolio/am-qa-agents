@@ -38,19 +38,13 @@ RUN apt-get update \
 
 COPY pyproject.toml README.md ./
 COPY qa-agent qa-agent/
-# Portal SPA is preferred as a separate nginx image (am-qa-portal-ui). Optional
-# bake remains for single-pod fallback when build/web exists at build time.
-COPY qa-portal-ui qa-portal-ui/
-
-# Fail the image build if Docker context filtering drops the compiled portal bundle.
-RUN test -s qa-portal-ui/build/web/index.html \
-    && test -s qa-portal-ui/build/web/flutter_bootstrap.js \
-    && test -s qa-portal-ui/build/web/main.dart.js
+# Portal SPA is served by am-qa-portal-ui (nginx). Backend image is Python-only;
+# SPT_PORTAL_FLUTTER=false in helm (dev/preprod/prod). Placeholder path only.
+RUN mkdir -p qa-portal-ui/build/web
 
 RUN pip install --no-cache-dir ".[temporal,pdf,otel]" tzdata \
     && (test -x qa-agent/vendor/bin/k6 && cp qa-agent/vendor/bin/k6 /usr/local/bin/k6 || true) \
-    && test -x /usr/local/bin/k6 \
-    && mkdir -p qa-portal-ui/build/web
+    && test -x /usr/local/bin/k6
 # Chromium already present in playwright/python base (UI evidence)
 
 EXPOSE 8150
