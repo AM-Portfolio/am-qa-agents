@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../cubit/flows_cubit.dart';
 import '../cubit/flows_state.dart';
+import 'flow_field_mapper.dart';
 import 'flows_dialogs.dart';
 
 /// Compact editor for the selected flow node (label / method / path / service).
@@ -160,6 +161,12 @@ class _FlowsNodeInspectorState extends State<FlowsNodeInspector> {
             TextButton(
               onPressed: () => pickPayloadForSelectedNode(context),
               child: const Text('Data'),
+            ),
+            const SizedBox(width: 4),
+            TextButton.icon(
+              onPressed: () => showFlowFieldMapper(context),
+              icon: const Icon(Icons.account_tree_outlined, size: 16),
+              label: const Text('Map fields'),
             ),
             const SizedBox(width: 4),
             TextButton(onPressed: _apply, child: const Text('Apply')),

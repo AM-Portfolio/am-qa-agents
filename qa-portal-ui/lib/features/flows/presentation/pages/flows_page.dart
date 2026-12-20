@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../core/di/injection.dart';
 import '../../data/flows_repository.dart';
@@ -21,8 +22,25 @@ class FlowsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final qp = GoRouterState.of(context).uri.queryParameters;
+    final service = qp['service'];
+    final flowId = qp['flow'];
     return BlocProvider(
-      create: (_) => FlowsCubit(getIt<FlowsRepository>())..load(),
+      create: (_) {
+        final cubit = FlowsCubit(getIt<FlowsRepository>());
+        if (service != null && service.isNotEmpty) {
+          cubit.setApiPackFilter(service);
+        } else {
+          cubit.load();
+        }
+        if (flowId != null && flowId.isNotEmpty) {
+          // After filter load settles, select the flow.
+          Future<void>.delayed(const Duration(milliseconds: 400), () {
+            if (!cubit.isClosed) cubit.selectFlow(flowId);
+          });
+        }
+        return cubit;
+      },
       child: const _FlowsView(),
     );
   }
@@ -48,83 +66,120 @@ class _FlowsViewState extends State<_FlowsView> {
   bool _bottomOpen = true;
   double _bottomHeight = 280;
 
+  void _revealRunPanel({bool expand = true}) {
+    if (!mounted) return;
+    setState(() {
+      _bottomOpen = true;
+      if (expand && _bottomHeight < 220) {
+        _bottomHeight = 280;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final screenH = MediaQuery.sizeOf(context).height;
     final bottomMax = (screenH * 0.55).clamp(220.0, 560.0);
 
-    return BlocBuilder<FlowsCubit, FlowsState>(
-      builder: (context, state) {
-        return Row(
-          children: [
-            _buildSidebar(context, state),
-            _sidebarResizeHandle(),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  FlowsToolbar(
-                    state: state,
-                    onSchedule: () => showFlowsScheduleDialog(context),
-                    onSuite: () => showFlowsSuiteDialog(context),
-                    onSaveGraph: () => saveFlowsGraph(context),
-                  ),
-                  const Divider(height: 1),
-                  if (state.selectedLogNodeId != null &&
-                      state.selectedLogNodeId != '__manual_trigger__')
-                    FlowsNodeInspector(state: state),
-                  Expanded(
-                    child: state.graph == null || state.graph!.isEmpty
-                        ? const Center(child: Text('Select a flow'))
-                        : Builder(
-                            builder: (ctx) {
-                              final cubit = ctx.read<FlowsCubit>();
-                              var defaultSvc =
-                                  '${state.graph?['api_pack'] ?? ''}'.trim();
-                              if (defaultSvc.isEmpty &&
-                                  state.catalogServices.isNotEmpty) {
-                                defaultSvc = state.catalogServices.first;
-                              }
-                              return FlowCanvas(
-                                graph: state.graph!,
-                                execution: state.execution,
-                                executing: state.executing,
-                                selectedLogNodeId: state.selectedLogNodeId,
-                                nodeQuickResults: state.nodeQuickResults,
-                                graphEpoch: Object.hash(
-                                  state.graph.hashCode,
-                                  state.graphDirty,
-                                  state.nodeQuickResults.hashCode,
-                                  state.isDraft,
-                                ),
-                                onRun: () => cubit.runSelected(),
-                                onSelectNode: cubit.selectLogNode,
-                                onQuickTest: cubit.quickTestNode,
-                                onCommitAdd: (id, stub) =>
-                                    commitFlowToolAfter(ctx, id, stub),
-                                onDelete: cubit.deleteNode,
-                                listTools: cubit.listOpenApiTools,
-                                listServices: cubit.listCatalogServices,
-                                loadPayloadSet: (service, {int? version}) =>
-                                    cubit.loadPayloadSet(
-                                  service,
-                                  version: version,
-                                ),
-                                defaultService: defaultSvc,
-                                autoOpenCompose: state.isDraft,
-                                allowRun: !state.isDraft,
-                              );
-                            },
-                          ),
-                  ),
-                  if (state.selectedFlowId != null)
-                    _buildBottomPanel(context, state, bottomMax),
-                ],
-              ),
-            ),
-          ],
-        );
+    return BlocListener<FlowsCubit, FlowsState>(
+      listenWhen: (prev, next) =>
+          prev.executing != next.executing ||
+          prev.executionId != next.executionId ||
+          prev.execution?['status'] != next.execution?['status'],
+      listener: (context, state) {
+        if (state.executing ||
+            (state.executionId != null && state.executionId!.isNotEmpty)) {
+          _revealRunPanel();
+        }
       },
+      child: BlocBuilder<FlowsCubit, FlowsState>(
+        builder: (context, state) {
+          return Row(
+            children: [
+              _buildSidebar(context, state),
+              _sidebarResizeHandle(),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FlowsToolbar(
+                      state: state,
+                      onSchedule: () => showFlowsScheduleDialog(context),
+                      onSuite: () => showFlowsSuiteDialog(context),
+                      onSaveGraph: () => saveFlowsGraph(context),
+                    ),
+                    const Divider(height: 1),
+                    if (state.selectedLogNodeId != null &&
+                        state.selectedLogNodeId != '__manual_trigger__')
+                      FlowsNodeInspector(state: state),
+                    if (state.executing || state.execution != null)
+                      _RunStatusBanner(
+                        state: state,
+                        onOpenTraces: _revealRunPanel,
+                      ),
+                    Expanded(
+                      child: state.graph == null || state.graph!.isEmpty
+                          ? const Center(child: Text('Select a flow'))
+                          : Builder(
+                              builder: (ctx) {
+                                final cubit = ctx.read<FlowsCubit>();
+                                var defaultSvc =
+                                    '${state.graph?['api_pack'] ?? ''}'.trim();
+                                if (defaultSvc.isEmpty &&
+                                    state.catalogServices.isNotEmpty) {
+                                  defaultSvc = state.catalogServices.first;
+                                }
+                                return FlowCanvas(
+                                  graph: state.graph!,
+                                  execution: state.execution,
+                                  executing: state.executing,
+                                  selectedLogNodeId: state.selectedLogNodeId,
+                                  nodeQuickResults: state.nodeQuickResults,
+                                  // Structure + run identity. Per-node status
+                                  // is applied in didUpdateWidget without a
+                                  // full graph rebuild (avoids fitView jumps).
+                                  graphEpoch: Object.hash(
+                                    state.graph.hashCode,
+                                    state.graphDirty,
+                                    state.nodeQuickResults.hashCode,
+                                    state.isDraft,
+                                    state.executionId,
+                                    state.execution?['status'],
+                                    state.executing,
+                                  ),
+                                  onRun: () {
+                                    _revealRunPanel();
+                                    cubit.runSelected();
+                                  },
+                                  onSelectNode: cubit.selectLogNode,
+                                  onQuickTest: cubit.quickTestNode,
+                                  onCommitAdd: (id, stub) =>
+                                      commitFlowToolAfter(ctx, id, stub),
+                                  onDelete: cubit.deleteNode,
+                                  listTools: cubit.listOpenApiTools,
+                                  listServices: cubit.listCatalogServices,
+                                  loadPayloadSet:
+                                      (service, {int? version}) =>
+                                          cubit.loadPayloadSet(
+                                    service,
+                                    version: version,
+                                  ),
+                                  defaultService: defaultSvc,
+                                  autoOpenCompose: state.isDraft,
+                                  allowRun: !state.isDraft,
+                                );
+                              },
+                            ),
+                    ),
+                    if (state.selectedFlowId != null)
+                      _buildBottomPanel(context, state, bottomMax),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -199,11 +254,13 @@ class _FlowsViewState extends State<_FlowsView> {
               ),
             Expanded(
               child: FlowsSidebar(
-                flows: state.flows,
+                flows: state.visibleFlows,
                 selectedFlowId: state.selectedFlowId,
                 flowQuery: state.flowQuery,
                 categoryFilter: state.categoryFilter,
                 apiPackFilter: state.apiPackFilter,
+                profileFilter: state.profileFilter,
+                submoduleFilter: state.submoduleFilter,
                 facets: state.facets,
                 catalogServices: state.catalogServices,
                 flowsTotal: state.flowsTotal,
@@ -215,6 +272,10 @@ class _FlowsViewState extends State<_FlowsView> {
                     context.read<FlowsCubit>().setCategoryFilter(c),
                 onApiPackFilter: (p) =>
                     context.read<FlowsCubit>().setApiPackFilter(p),
+                onProfileFilter: (p) =>
+                    context.read<FlowsCubit>().setProfileFilter(p),
+                onSubmoduleFilter: (m) =>
+                    context.read<FlowsCubit>().setSubmoduleFilter(m),
                 onLoadMore: () =>
                     context.read<FlowsCubit>().loadMoreFlows(),
                 onLoadAll: () => context.read<FlowsCubit>().loadAllFlows(),
@@ -294,6 +355,11 @@ class _FlowsViewState extends State<_FlowsView> {
     double bottomMax,
   ) {
     final cs = Theme.of(context).colorScheme;
+    final runHint = state.executing
+        ? 'Running…'
+        : (state.execution != null
+            ? '${state.execution?['status'] ?? 'run'}'
+            : null);
 
     if (!_bottomOpen) {
       return Material(
@@ -313,6 +379,24 @@ class _FlowsViewState extends State<_FlowsView> {
                         fontWeight: FontWeight.w600,
                       ),
                 ),
+                if (runHint != null) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: cs.primaryContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      runHint,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: cs.onPrimaryContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                ],
                 const Spacer(),
                 Text(
                   'Click to open',
@@ -368,6 +452,91 @@ class _FlowsViewState extends State<_FlowsView> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _RunStatusBanner extends StatelessWidget {
+  const _RunStatusBanner({
+    required this.state,
+    required this.onOpenTraces,
+  });
+
+  final FlowsState state;
+  final VoidCallback onOpenTraces;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final status = '${state.execution?['status'] ?? ''}'.trim();
+    final eid = (state.executionId ?? state.execution?['id'] ?? '').toString();
+    final short =
+        eid.length > 10 ? '${eid.substring(0, 10)}…' : eid;
+    final label = state.executing
+        ? 'Running${short.isEmpty ? '' : ' · $short'}'
+        : (status.isEmpty
+            ? 'Last run${short.isEmpty ? '' : ' · $short'}'
+            : '$status${short.isEmpty ? '' : ' · $short'}');
+    final color = state.executing
+        ? cs.primaryContainer
+        : (status == 'failed' || status == 'error'
+            ? cs.errorContainer
+            : cs.secondaryContainer);
+    final onColor = state.executing
+        ? cs.onPrimaryContainer
+        : (status == 'failed' || status == 'error'
+            ? cs.onErrorContainer
+            : cs.onSecondaryContainer);
+    return Material(
+      color: color,
+      child: InkWell(
+        onTap: onOpenTraces,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: [
+              if (state.executing)
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: onColor,
+                  ),
+                )
+              else
+                Icon(
+                  status == 'finished'
+                      ? Icons.check_circle_outline
+                      : (status == 'failed' || status == 'error'
+                          ? Icons.error_outline
+                          : Icons.play_circle_outline),
+                  size: 16,
+                  color: onColor,
+                ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: onColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Text(
+                'Step traces',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: onColor,
+                    ),
+              ),
+              Icon(Icons.keyboard_arrow_down, size: 18, color: onColor),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

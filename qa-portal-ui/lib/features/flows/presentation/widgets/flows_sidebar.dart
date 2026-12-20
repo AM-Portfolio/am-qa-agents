@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
-/// Compact service-first flows rail: search → service → category chips → flat list.
+import '../utils/flows_display.dart';
+
+/// Compact service-first flows rail: search → service → filters → flat list.
 class FlowsSidebar extends StatefulWidget {
   const FlowsSidebar({
     super.key,
@@ -10,6 +12,8 @@ class FlowsSidebar extends StatefulWidget {
     this.flowQuery = '',
     this.categoryFilter = '',
     this.apiPackFilter = '',
+    this.profileFilter = '',
+    this.submoduleFilter = '',
     this.facets,
     this.catalogServices = const [],
     this.flowsTotal = 0,
@@ -18,6 +22,8 @@ class FlowsSidebar extends StatefulWidget {
     this.onQueryChanged,
     this.onCategoryFilter,
     this.onApiPackFilter,
+    this.onProfileFilter,
+    this.onSubmoduleFilter,
     this.onLoadMore,
     this.onLoadAll,
   });
@@ -27,6 +33,8 @@ class FlowsSidebar extends StatefulWidget {
   final String flowQuery;
   final String categoryFilter;
   final String apiPackFilter;
+  final String profileFilter;
+  final String submoduleFilter;
   final Map<String, dynamic>? facets;
   final List<String> catalogServices;
   final int flowsTotal;
@@ -35,6 +43,8 @@ class FlowsSidebar extends StatefulWidget {
   final ValueChanged<String>? onQueryChanged;
   final ValueChanged<String>? onCategoryFilter;
   final ValueChanged<String>? onApiPackFilter;
+  final ValueChanged<String>? onProfileFilter;
+  final ValueChanged<String>? onSubmoduleFilter;
   final VoidCallback? onLoadMore;
   final VoidCallback? onLoadAll;
   final ValueChanged<String> onSelect;
@@ -336,6 +346,65 @@ class _FlowsSidebarState extends State<FlowsSidebar> {
             ),
           ),
         Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _CatChip(
+                label: 'All tiers',
+                selected: widget.profileFilter.isEmpty,
+                onTap: () => widget.onProfileFilter?.call(''),
+              ),
+              for (final p in kProfileChipOrder)
+                _CatChip(
+                  label: p == kProfileDefault
+                      ? 'Default'
+                      : '${p[0].toUpperCase()}${p.substring(1)}',
+                  selected: widget.profileFilter == p,
+                  onTap: () {
+                    final next = widget.profileFilter == p ? '' : p;
+                    widget.onProfileFilter?.call(next);
+                  },
+                ),
+            ],
+          ),
+        ),
+        Builder(
+          builder: (context) {
+            final mods = <String>{};
+            for (final f in widget.flows) {
+              mods.addAll(flowSubmodules(f));
+            }
+            final sorted = mods.toList()..sort();
+            if (sorted.isEmpty) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _CatChip(
+                    label: 'All modules',
+                    selected: widget.submoduleFilter.isEmpty,
+                    onTap: () => widget.onSubmoduleFilter?.call(''),
+                  ),
+                  for (final m in sorted)
+                    _CatChip(
+                      label: _prettyService(m),
+                      selected: widget.submoduleFilter == m,
+                      onTap: () {
+                        final next =
+                            widget.submoduleFilter == m ? '' : m;
+                        widget.onSubmoduleFilter?.call(next);
+                      },
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+        Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
           child: Row(
             children: [
@@ -407,15 +476,9 @@ class _FlowsSidebarState extends State<FlowsSidebar> {
                     final f = widget.flows[index];
                     final id = '${f['id']}';
                     final selected = id == widget.selectedFlowId;
-                    final title = '${f['title'] ?? id}';
-                    final cat = '${f['category'] ?? ''}'.trim();
-                    final source = '${f['source'] ?? ''}'.trim();
-                    final nodes = f['node_count'] ?? 0;
-                    final subtitle = [
-                      if (cat.isNotEmpty) cat,
-                      if (source.isNotEmpty) source,
-                      '$nodes step${nodes == 1 ? '' : 's'}',
-                    ].join(' · ');
+                    final title = flowDisplayTitle(f);
+                    final subtitle = flowDisplaySubtitle(f);
+                    final badge = flowBadgeLabel(f);
 
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 2),
@@ -439,7 +502,7 @@ class _FlowsSidebarState extends State<FlowsSidebar> {
                                     children: [
                                       Text(
                                         title,
-                                        maxLines: 1,
+                                        maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: theme.textTheme.bodyMedium
                                             ?.copyWith(
@@ -463,17 +526,16 @@ class _FlowsSidebarState extends State<FlowsSidebar> {
                                 Column(
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: [
-                                    if (cat.isNotEmpty)
-                                      Text(
-                                        cat.toUpperCase(),
-                                        style:
-                                            theme.textTheme.labelSmall?.copyWith(
-                                          color: cs.primary,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: 0.4,
-                                          fontSize: 10,
-                                        ),
+                                    Text(
+                                      badge,
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        color: cs.primary,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.4,
+                                        fontSize: 10,
                                       ),
+                                    ),
                                     const SizedBox(height: 6),
                                     Container(
                                       width: 8,

@@ -1,0 +1,11 @@
+environment: dev
+
+ingress:
+  enabled: true
+  hosts:
+    - host: qa-dev.asrax.in
+      paths:
+        - path: /qa/ui
+          pathType: Prefix
+        - path: /
+          pathType: Exact

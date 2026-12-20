@@ -2,25 +2,9 @@ import 'package:equatable/equatable.dart';
 
 import '../../domain/try_draft.dart';
 
-enum SpecsNavMode { collections, datasets }
-
-enum SpecsWorkspaceTab { test, swagger, mcp, sdk, usecases }
-
 class SpecsState extends Equatable {
   const SpecsState({
     this.loading = false,
-    this.apisLoading = false,
-    this.openapiLoading = false,
-    this.mcpLoading = false,
-    this.payloadListLoading = false,
-    this.payloadRowsLoading = false,
-    this.navMode = SpecsNavMode.collections,
-    this.workspaceTab = SpecsWorkspaceTab.test,
-    this.collectionQuery = '',
-    this.collectionRuntimeFilter = '',
-    this.collectionFacet = '',
-    this.resourceQuery = '',
-    this.resourceTypeFilter = 'all',
     this.services = const [],
     this.serviceLabels = const {},
     this.configs = const [],
@@ -36,7 +20,6 @@ class SpecsState extends Equatable {
     this.selectedApiIds = const {},
     this.payloadSets = const [],
     this.selectedPayloadVersion,
-    this.activePayloadVersion,
     this.selectedPayloadApiIds = const {},
     this.draft = const TryDraft(),
     this.tryResult,
@@ -52,6 +35,8 @@ class SpecsState extends Equatable {
     this.toolsCount,
     this.overview,
     this.overviewLoading = false,
+    this.serviceFlows = const [],
+    this.serviceFlowsLoading = false,
     this.generateResults = const [],
     this.generateSummary,
     this.generating = false,
@@ -69,20 +54,6 @@ class SpecsState extends Equatable {
   });
 
   final bool loading;
-  final bool apisLoading;
-  final bool openapiLoading;
-  final bool mcpLoading;
-  final bool payloadListLoading;
-  final bool payloadRowsLoading;
-  final SpecsNavMode navMode;
-  final SpecsWorkspaceTab workspaceTab;
-  final String collectionQuery;
-  final String collectionRuntimeFilter;
-  final String collectionFacet;
-  /// Resource sidebar search (APIs + MCP).
-  final String resourceQuery;
-  /// `all` | `apis` | `mcp`
-  final String resourceTypeFilter;
   final List<String> services;
   final Map<String, String> serviceLabels;
   final List<Map<String, dynamic>> configs;
@@ -101,8 +72,6 @@ class SpecsState extends Equatable {
   final Set<String> selectedApiIds;
   final List<Map<String, dynamic>> payloadSets;
   final String? selectedPayloadVersion;
-  /// Backend active set version (`active_version` from list envelope).
-  final String? activePayloadVersion;
   /// Multi-select of payload-set API ids on the Data tab.
   final Set<String> selectedPayloadApiIds;
   final TryDraft draft;
@@ -120,6 +89,9 @@ class SpecsState extends Equatable {
   final int? toolsCount;
   final Map<String, dynamic>? overview;
   final bool overviewLoading;
+  /// Authored /api/flows rows for the selected service (Use cases tab).
+  final List<Map<String, dynamic>> serviceFlows;
+  final bool serviceFlowsLoading;
   final List<Map<String, dynamic>> generateResults;
   final Map<String, dynamic>? generateSummary;
   final bool generating;
@@ -157,18 +129,6 @@ class SpecsState extends Equatable {
 
   SpecsState copyWith({
     bool? loading,
-    bool? apisLoading,
-    bool? openapiLoading,
-    bool? mcpLoading,
-    bool? payloadListLoading,
-    bool? payloadRowsLoading,
-    SpecsNavMode? navMode,
-    SpecsWorkspaceTab? workspaceTab,
-    String? collectionQuery,
-    String? collectionRuntimeFilter,
-    String? collectionFacet,
-    String? resourceQuery,
-    String? resourceTypeFilter,
     List<String>? services,
     Map<String, String>? serviceLabels,
     List<Map<String, dynamic>>? configs,
@@ -184,7 +144,6 @@ class SpecsState extends Equatable {
     Set<String>? selectedApiIds,
     List<Map<String, dynamic>>? payloadSets,
     String? selectedPayloadVersion,
-    String? activePayloadVersion,
     Set<String>? selectedPayloadApiIds,
     TryDraft? draft,
     String? tryResult,
@@ -200,6 +159,8 @@ class SpecsState extends Equatable {
     int? toolsCount,
     Map<String, dynamic>? overview,
     bool? overviewLoading,
+    List<Map<String, dynamic>>? serviceFlows,
+    bool? serviceFlowsLoading,
     List<Map<String, dynamic>>? generateResults,
     Map<String, dynamic>? generateSummary,
     bool? generating,
@@ -220,41 +181,25 @@ class SpecsState extends Equatable {
     bool clearTryResult = false,
     bool clearActionResult = false,
     bool clearPayloadVersion = false,
-    bool clearActivePayloadVersion = false,
     bool clearPayloadApiIds = false,
     bool clearMcpSummary = false,
     bool clearMcpReport = false,
     bool clearMcpTools = false,
     bool clearCounts = false,
     bool clearOverview = false,
+    bool clearServiceFlows = false,
     bool clearGenerate = false,
     bool clearOnboard = false,
     bool clearPayloadDiff = false,
     bool clearParamEnums = false,
     bool clearTryToken = false,
-    bool clearSelectedService = false,
   }) {
     return SpecsState(
       loading: loading ?? this.loading,
-      apisLoading: apisLoading ?? this.apisLoading,
-      openapiLoading: openapiLoading ?? this.openapiLoading,
-      mcpLoading: mcpLoading ?? this.mcpLoading,
-      payloadListLoading: payloadListLoading ?? this.payloadListLoading,
-      payloadRowsLoading: payloadRowsLoading ?? this.payloadRowsLoading,
-      navMode: navMode ?? this.navMode,
-      workspaceTab: workspaceTab ?? this.workspaceTab,
-      collectionQuery: collectionQuery ?? this.collectionQuery,
-      collectionRuntimeFilter:
-          collectionRuntimeFilter ?? this.collectionRuntimeFilter,
-      collectionFacet: collectionFacet ?? this.collectionFacet,
-      resourceQuery: resourceQuery ?? this.resourceQuery,
-      resourceTypeFilter: resourceTypeFilter ?? this.resourceTypeFilter,
       services: services ?? this.services,
       serviceLabels: serviceLabels ?? this.serviceLabels,
       configs: configs ?? this.configs,
-      selectedService: clearSelectedService
-          ? null
-          : (selectedService ?? this.selectedService),
+      selectedService: selectedService ?? this.selectedService,
       environment: environment ?? this.environment,
       apis: apis ?? this.apis,
       openapi: clearOpenapi ? null : (openapi ?? this.openapi),
@@ -268,9 +213,6 @@ class SpecsState extends Equatable {
       selectedPayloadVersion: clearPayloadVersion
           ? null
           : (selectedPayloadVersion ?? this.selectedPayloadVersion),
-      activePayloadVersion: clearActivePayloadVersion
-          ? null
-          : (activePayloadVersion ?? this.activePayloadVersion),
       selectedPayloadApiIds: clearPayloadApiIds
           ? const {}
           : (selectedPayloadApiIds ?? this.selectedPayloadApiIds),
@@ -289,6 +231,10 @@ class SpecsState extends Equatable {
       toolsCount: clearCounts ? null : (toolsCount ?? this.toolsCount),
       overview: clearOverview ? null : (overview ?? this.overview),
       overviewLoading: overviewLoading ?? this.overviewLoading,
+      serviceFlows: clearServiceFlows
+          ? const []
+          : (serviceFlows ?? this.serviceFlows),
+      serviceFlowsLoading: serviceFlowsLoading ?? this.serviceFlowsLoading,
       generateResults:
           clearGenerate ? const [] : (generateResults ?? this.generateResults),
       generateSummary:
@@ -315,18 +261,6 @@ class SpecsState extends Equatable {
   @override
   List<Object?> get props => [
         loading,
-        apisLoading,
-        openapiLoading,
-        mcpLoading,
-        payloadListLoading,
-        payloadRowsLoading,
-        navMode,
-        workspaceTab,
-        collectionQuery,
-        collectionRuntimeFilter,
-        collectionFacet,
-        resourceQuery,
-        resourceTypeFilter,
         services,
         serviceLabels,
         configs,
@@ -342,7 +276,6 @@ class SpecsState extends Equatable {
         selectedApiIds,
         payloadSets,
         selectedPayloadVersion,
-        activePayloadVersion,
         selectedPayloadApiIds,
         draft,
         tryResult,
@@ -358,6 +291,8 @@ class SpecsState extends Equatable {
         toolsCount,
         overview,
         overviewLoading,
+        serviceFlows,
+        serviceFlowsLoading,
         generateResults,
         generateSummary,
         generating,

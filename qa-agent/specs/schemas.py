@@ -42,6 +42,21 @@ class TestConfigIn(BaseModel):
     ui_target_url: str | None = None
     # Which report attachments to generate: html | pdf | json
     report_formats: list[Literal["html", "pdf", "json"]] | None = None
+    dataset_profile: Literal["working", "full", "premium", "default", "prod"] | None = None
+    stages: list[dict[str, Any]] | None = None
+    git_sha: str | None = None
+    git_ref: str | None = None
+    committer_email: str | None = None
+    committer_name: str | None = None
+    trigger_source: str | None = None
+    github_repository: str | None = None
+    github_run_id: str | None = None
+    github_run_url: str | None = None
+    github_workflow: str | None = None
+    github_event_name: str | None = None
+    commit_message: str | None = None
+    temporal_workflow_id: str | None = None
+    tracking_id: str | None = None
 
 
 class TestConfigUpdate(BaseModel):
@@ -66,6 +81,21 @@ class TestConfigUpdate(BaseModel):
     design_review_enabled: bool | None = None
     ui_target_url: str | None = None
     report_formats: list[Literal["html", "pdf", "json"]] | None = None
+    dataset_profile: Literal["working", "full", "premium", "default", "prod"] | None = None
+    stages: list[dict[str, Any]] | None = None
+    git_sha: str | None = None
+    git_ref: str | None = None
+    committer_email: str | None = None
+    committer_name: str | None = None
+    trigger_source: str | None = None
+    github_repository: str | None = None
+    github_run_id: str | None = None
+    github_run_url: str | None = None
+    github_workflow: str | None = None
+    github_event_name: str | None = None
+    commit_message: str | None = None
+    temporal_workflow_id: str | None = None
+    tracking_id: str | None = None
 
 
 class UiFlowIn(BaseModel):
@@ -107,19 +137,15 @@ class RunExecuteRequest(BaseModel):
     config: TestConfigIn | None = None
     save_config: bool = False
     triggered_by: str = "manual"
-    preset: str | None = None  # smoke | load | ci-smoke | ci-load | 20u-50 | stress
+    preset: str | None = None  # smoke | load | 20u-50 | stress
     profile: Literal["debug", "load"] | None = None
     vus: int | None = None
     iterations: int | None = None  # total shared calls across VUs
     duration: str | None = None
-    # Optional k6 ramping-vus stages: [{duration, target}, ...]
-    stages: list[dict[str, Any]] | None = None
     wait: bool = False  # True = block until finished (CLI); UI uses async (default)
     payload_refs: list[dict[str, Any]] = Field(default_factory=list)
     # each: {api_id, name?, version?} OR use payload_set_version for whole service set
     payload_set_version: int | None = None
-    # am-specs data-gen suite: working | full | premium (selects APIs + expect_status)
-    dataset_profile: Literal["working", "full", "premium", "default", "prod"] | None = None
     api_ids: list[str] | None = None  # subset of catalog APIs; None/empty = all
     environment: str | None = None  # override config env for this run (API version source)
     openapi_version: str | None = None  # record/pin OpenAPI info.version for this run
@@ -138,12 +164,13 @@ class RunExecuteRequest(BaseModel):
     # Separate from API target_url — Playwright hits the Flutter app root
     ui_target_url: str | None = None
     report_formats: list[Literal["html", "pdf", "json"]] | None = None
-    # Commit→SPT / CI provenance (Overview + notifications)
+    dataset_profile: Literal["working", "full", "premium", "default", "prod"] | None = None
+    stages: list[dict[str, Any]] | None = None
     git_sha: str | None = None
     git_ref: str | None = None
     committer_email: str | None = None
     committer_name: str | None = None
-    trigger_source: str | None = None  # github_actions | github_webhook | manual | portal
+    trigger_source: str | None = None
     github_repository: str | None = None
     github_run_id: str | None = None
     github_run_url: str | None = None
@@ -179,6 +206,7 @@ class PayloadSetCreateRequest(BaseModel):
     label: str | None = None
     clone_from: int | None = None
     make_active: bool = True
+    empty: bool = False
 
 
 class PayloadSetUpsertApiRequest(BaseModel):

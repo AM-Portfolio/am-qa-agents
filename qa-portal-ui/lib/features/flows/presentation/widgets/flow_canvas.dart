@@ -74,10 +74,15 @@ class _FlowCanvasState extends State<FlowCanvas> {
     final epochChanged = widget.graphEpoch != _epoch;
     if (gid != _loadedFor || epochChanged) {
       _composeAfterId = null;
-      _rebuildGraph();
-    } else {
+      // Must setState — _rebuildGraph replaces the controller.
+      setState(_rebuildGraph);
+    } else if (widget.execution != oldWidget.execution ||
+        widget.executing != oldWidget.executing ||
+        widget.nodeQuickResults != oldWidget.nodeQuickResults) {
       _applyExecutionStatus();
       _applyQuickResults();
+      // node_flow updateNodeData does not always rebuild card chrome.
+      setState(() {});
     }
   }
 
@@ -298,18 +303,36 @@ class _FlowCanvasState extends State<FlowCanvas> {
     }
   }
 
+  String? _resolveCanvasNodeId(String nid) {
+    if (_controller.getNode(nid) != null) return nid;
+    final short = nid.contains('::') ? nid.split('::').last : nid;
+    for (final n in _controller.nodes) {
+      final id = n.id;
+      if (id == short) return id;
+      if (id.endsWith('::$short')) return id;
+      final idShort = id.contains('::') ? id.split('::').last : id;
+      if (idShort == short) return id;
+    }
+    return null;
+  }
+
   void _applyExecutionStatus() {
     final nodes = widget.execution?['nodes'];
     if (nodes is! Map) return;
     for (final entry in nodes.entries) {
-      final nid = '${entry.key}';
+      final rawId = '${entry.key}';
+      final canvasId = _resolveCanvasNodeId(rawId);
+      if (canvasId == null) continue;
       final st = entry.value;
       if (st is! Map) continue;
       // Prefer quick-test overlay when present
-      if (widget.nodeQuickResults.containsKey(nid)) continue;
+      if (widget.nodeQuickResults.containsKey(canvasId) ||
+          widget.nodeQuickResults.containsKey(rawId)) {
+        continue;
+      }
       final req = st['request'];
       _controller.updateNodeData(
-        nid,
+        canvasId,
         (data) => data.copyWith(
           status: '${st['status'] ?? ''}',
           httpStatus: st['http_status'] is int
@@ -331,7 +354,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
       if (status == 'skipped') accent = const Color(0xFF757575);
       if (accent != null) {
         for (final e in _controller.edges) {
-          if (e.sourceNodeId == nid || e.targetNodeId == nid) {
+          if (e.sourceNodeId == canvasId || e.targetNodeId == canvasId) {
             _controller.setEdgeAccent(e.id, accent);
           }
         }

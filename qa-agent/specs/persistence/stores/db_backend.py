@@ -342,11 +342,40 @@ def list_runs(
         # Suite/api_pack live in payloads_used / extra — filter in Python
         stmt = select(RunRow).where(where).order_by(RunRow.started_at.desc())
         rows = session.scalars(stmt).all()
+        detail_by_id: dict[str, RunDetailRow] = {}
+        ids = [r.id for r in rows]
+        if ids:
+            for det in session.scalars(
+                select(RunDetailRow).where(RunDetailRow.run_id.in_(ids))
+            ).all():
+                detail_by_id[det.run_id] = det
         matched: list[dict[str, Any]] = []
+        _prov_keys = (
+            "git_ref",
+            "git_sha",
+            "committer_name",
+            "committer_email",
+            "trigger_source",
+            "github_run_url",
+            "github_workflow",
+        )
         for row in rows:
             d = _row_to_dict(row, include_detail=True)
             if row.live and row.live.live is not None:
                 d["live"] = row.live.live
+            det = detail_by_id.get(row.id)
+            run_params: dict[str, Any] = {}
+            extra: dict[str, Any] = {}
+            if det:
+                if isinstance(det.payloads_used, dict):
+                    run_params = det.payloads_used.get("run_params") or {}
+                    if not d.get("payloads_used"):
+                        d["payloads_used"] = det.payloads_used
+                if isinstance(det.extra, dict):
+                    extra = det.extra
+            slim_params = {k: run_params[k] for k in _prov_keys if run_params.get(k)}
+            for k in _prov_keys:
+                d[k] = extra.get(k) or run_params.get(k)
             if not d.get("payloads_used"):
                 d["payloads_used"] = {
                     "bench_run": {
@@ -355,7 +384,14 @@ def list_runs(
                         "duration": row.duration,
                     },
                     "auth_env": {"username": row.auth_username} if row.auth_username else {},
+                    "run_params": slim_params,
                 }
+            elif slim_params:
+                pu = d["payloads_used"]
+                if isinstance(pu, dict):
+                    merged = dict(pu.get("run_params") or {})
+                    merged.update(slim_params)
+                    pu["run_params"] = merged
             if suite_n and jb._run_suite_value(d).lower() != suite_n:
                 continue
             if pack_n and jb._run_api_pack_value(d).lower() != pack_n:

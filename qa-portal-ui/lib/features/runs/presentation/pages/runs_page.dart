@@ -8,8 +8,6 @@ import '../../../../core/di/injection.dart';
 import '../../data/runs_repository.dart';
 import '../cubit/runs_cubit.dart';
 
-part 'runs_page_cells.part.dart';
-
 class RunsPage extends StatelessWidget {
   const RunsPage({super.key});
 
@@ -369,9 +367,10 @@ class _RunsViewState extends State<_RunsView> {
                           children: [
                             const SizedBox(width: 28),
                             _colHeader(context, 'Status', flex: 2),
-                            _colHeader(context, 'Name / id', flex: 4),
-                            _colHeader(context, 'Type', flex: 2),
-                            _colHeader(context, 'Svc / env', flex: 3),
+                            _colHeader(context, 'Name / id', flex: 3),
+                            _colHeader(context, 'Branch / by', flex: 3),
+                            _colHeader(context, 'Type', flex: 1),
+                            _colHeader(context, 'Svc / env', flex: 2),
                             _colHeader(context, 'VUs', flex: 1),
                             _colHeader(context, 'Steps/APIs · Pass/Fail', flex: 3),
                             _colHeader(context, 'Started', flex: 2),
@@ -411,6 +410,26 @@ class _RunsViewState extends State<_RunsView> {
                                     ? 'FAIL'
                                     : status.toUpperCase());
                             final shortId = id.length > 8 ? id.substring(0, 8) : id;
+                            final runParams = r['payloads_used'] is Map
+                                ? ((r['payloads_used'] as Map)['run_params'] is Map
+                                    ? Map<String, dynamic>.from(
+                                        (r['payloads_used'] as Map)['run_params'] as Map,
+                                      )
+                                    : const <String, dynamic>{})
+                                : const <String, dynamic>{};
+                            final branch =
+                                '${r['git_ref'] ?? runParams['git_ref'] ?? ''}'.trim();
+                            final who =
+                                '${r['committer_name'] ?? runParams['committer_name'] ?? ''}'
+                                    .trim();
+                            final triggered =
+                                '${r['triggered_by'] ?? runParams['triggered_by'] ?? ''}'
+                                    .trim();
+                            final branchBy = [
+                              if (branch.isNotEmpty) branch,
+                              if (who.isNotEmpty) who,
+                              if (triggered.isNotEmpty) triggered,
+                            ].join(' · ');
                             return InkWell(
                               onTap: id.isEmpty ? null : () => context.go('/runs/$id'),
                               child: Padding(
@@ -439,7 +458,7 @@ class _RunsViewState extends State<_RunsView> {
                                       ),
                                     ),
                                     Expanded(
-                                      flex: 4,
+                                      flex: 3,
                                       child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
@@ -508,9 +527,20 @@ class _RunsViewState extends State<_RunsView> {
                                         ],
                                       ),
                                     ),
-                                    Expanded(flex: 2, child: Text(testType)),
                                     Expanded(
                                       flex: 3,
+                                      child: Text(
+                                        branchBy.isEmpty ? '—' : branchBy,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                    ),
+                                    Expanded(flex: 1, child: Text(testType)),
+                                    Expanded(
+                                      flex: 2,
                                       child: Text(
                                         '$svc/$env',
                                         maxLines: 1,
@@ -522,7 +552,7 @@ class _RunsViewState extends State<_RunsView> {
                                       child: Text(vus == null ? '—' : '$vus'),
                                     ),
                                     Expanded(
-                                      flex: 3,
+                                      flex: 2,
                                       child: _ApiCountsCell(
                                         apiCount: apiCount,
                                         passN: passN,
@@ -590,5 +620,118 @@ class _RunsViewState extends State<_RunsView> {
         ],
       ),
     );
+  }
+
+  Widget _colHeader(BuildContext context, String label, {required int flex}) {
+    return Expanded(
+      flex: flex,
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+      ),
+    );
+  }
+}
+
+String _fmtStarted(String raw) {
+  if (raw.isEmpty) return '—';
+  final dt = DateTime.tryParse(raw);
+  if (dt == null) return raw;
+  final local = dt.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)}';
+}
+
+bool _isPlaywrightRun(Map<String, dynamic> r) {
+  final tt = '${r['test_type'] ?? ''}'.toLowerCase();
+  final runner = '${r['runner'] ?? ''}'.toLowerCase();
+  return tt == 'playwright' ||
+      runner.contains('asrax-release-ops') ||
+      runner.contains('ui-test');
+}
+
+class _ApiCountsCell extends StatelessWidget {
+  const _ApiCountsCell({
+    required this.apiCount,
+    required this.passN,
+    required this.failN,
+    this.stepsLabel = false,
+  });
+
+  final Object? apiCount;
+  final Object? passN;
+  final Object? failN;
+  final bool stepsLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasAny = apiCount != null || passN != null || failN != null;
+    if (!hasAny) {
+      return Text(
+        stepsLabel ? '0 steps' : '—',
+        style: Theme.of(context).textTheme.bodySmall,
+      );
+    }
+    final total = apiCount ??
+        ((passN is num ? passN as num : 0) + (failN is num ? failN as num : 0));
+    final pass = passN ?? '—';
+    final fail = failN ?? '—';
+    final failNum = failN is num ? failN as num : null;
+    return Text.rich(
+      TextSpan(
+        style: Theme.of(context).textTheme.bodySmall,
+        children: [
+          if (stepsLabel)
+            TextSpan(
+              text: 'Steps ',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55),
+              ),
+            ),
+          TextSpan(
+            text: '$total',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const TextSpan(text: ' · '),
+          TextSpan(
+            text: '$pass✓',
+            style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w600),
+          ),
+          const TextSpan(text: ' '),
+          TextSpan(
+            text: '$fail✗',
+            style: TextStyle(
+              color: (failNum != null && failNum > 0)
+                  ? Theme.of(context).colorScheme.error
+                  : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+class _StatusDot extends StatelessWidget {
+  const _StatusDot({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (status) {
+      'passed' || 'completed' => Colors.green,
+      'failed' || 'error' => Theme.of(context).colorScheme.error,
+      'running' || 'pending' => AppColors.primary,
+      'cancelled' => Colors.orange,
+      _ => Theme.of(context).colorScheme.outline,
+    };
+    return CircleAvatar(radius: 6, backgroundColor: color);
   }
 }

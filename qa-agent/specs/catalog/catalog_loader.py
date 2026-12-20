@@ -752,10 +752,66 @@ def _openapi_url_belongs(service: str, bases: list[str], openapi_url: str) -> bo
     return False
 
 
+def _apis_from_synced_cache(
+    service: str,
+    environment: str,
+    *,
+    runtime: str,
+    bases: list[str],
+) -> dict[str, Any] | None:
+    """Fast path: use on-disk synced OpenAPI when present (skip live multi-path fetch)."""
+    try:
+        from specs.catalog.openapi_sync import delete_synced_openapi, load_synced_openapi
+
+        synced = load_synced_openapi(service, environment)
+        if not synced or not isinstance(synced.get("document"), dict):
+            return None
+        if bases and not _openapi_url_belongs(
+            service, bases, str(synced.get("openapi_url") or "")
+        ):
+            logger.warning(
+                "Dropping poisoned OpenAPI sync for %s: %s",
+                service,
+                synced.get("openapi_url"),
+            )
+            delete_synced_openapi(service, environment)
+            return None
+        doc = synced["document"]
+        try:
+            from specs.catalog.openapi_overlay import merge_effective_document
+
+            doc, _ov = merge_effective_document(doc, service, environment)
+        except Exception:
+            pass
+        apis = openapi_to_apis(doc, include_mutating=True)
+        if runtime in ("java", "spring"):
+            ids = {a.get("id") for a in apis}
+            if "actuator.health" not in ids and not any(
+                str(a.get("path") or "").endswith("/actuator/health") for a in apis
+            ):
+                apis.insert(0, _health_api())
+        return {
+            "base_url": "{{target_url}}",
+            "apis": apis,
+            "source": "synced-cache",
+            "openapi_url": synced.get("openapi_url") or "",
+            "openapi_version": synced.get("version"),
+            "openapi_title": synced.get("title"),
+            "runtime": runtime,
+            "count": len(apis),
+            "synced_at": synced.get("synced_at"),
+            "resolved_target": synced.get("target_url") or (bases[0] if bases else ""),
+        }
+    except Exception as exc:
+        logger.info("Synced OpenAPI fast-path skipped for %s: %s", service, exc)
+        return None
+
+
 def _apis_from_openapi_registration(
     reg: dict[str, Any],
     *,
     environment: str,
+    refresh: bool = False,
 ) -> dict[str, Any]:
     service = str(reg.get("service") or "")
     runtime = str(reg.get("runtime") or "java").lower()
@@ -775,6 +831,14 @@ def _apis_from_openapi_registration(
             "openapi_error": "no target",
             "openapi_version": None,
         }
+
+    # Prefer synced document so Specs /apis is sub-second; live only on miss or refresh.
+    if not refresh:
+        cached = _apis_from_synced_cache(
+            service, environment, runtime=runtime, bases=bases
+        )
+        if cached is not None:
+            return cached
 
     headers = _platform_openapi_headers()
     last_err: Exception | None = None
@@ -929,15 +993,18 @@ def _openapi_base_candidates(service: str, environment: str, reg: dict[str, Any]
             bases.append(u)
 
     if _running_in_cluster():
+        # Prefer in-cluster dig target first (public CF often 403 / springdoc SOE).
+        add(targets.get("dig"))
+        add(targets.get(f"cluster_{env}"))
+        add(targets.get("cluster"))
+        add(targets.get(env) if ".svc.cluster.local" in str(targets.get(env) or "") else None)
         add(primary)
     # Only this env's public_* (do not fall back to public_dev for preprod/prod)
     add(targets.get(f"public_{env}"))
     add(targets.get("public"))
     # Never fall back to poc_target_url (defaults to am-analysis). That made
     # market/trade/corp Specs + MCP tools show the analysis OpenAPI.
-    if _running_in_cluster():
-        pass
-    else:
+    if not _running_in_cluster():
         add(primary)
     return bases
 
@@ -969,13 +1036,19 @@ def _registration_payload(service: str, reg: dict[str, Any], oas: dict[str, Any]
 def load_openapi_document(
     service: str,
     environment: str | None = None,
+    *,
+    refresh: bool = False,
 ) -> dict[str, Any]:
-    """Fetch live OpenAPI JSON for UI (Swagger-style viewer) + registration metadata."""
+    """OpenAPI JSON for UI (Swagger-style viewer) + registration metadata.
+
+    Uses synced cache first (unless refresh=True) to avoid live multi-path timeouts.
+    """
     env = environment or settings.default_environment
     cache_key = f"{service}|{env}"
-    hit = _openapi_doc_cache.get(cache_key)
-    if hit and (time.time() - hit[0]) < _OPENAPI_DOC_TTL_SEC:
-        return hit[1]
+    if not refresh:
+        hit = _openapi_doc_cache.get(cache_key)
+        if hit and (time.time() - hit[0]) < _OPENAPI_DOC_TTL_SEC:
+            return hit[1]
 
     reg = load_registration(service) or {}
     runtime = str(reg.get("runtime") or "java").lower()
@@ -991,6 +1064,56 @@ def load_openapi_document(
     last_err: str | None = None
     last_url = ""
     primary_target = bases[0] if bases else default_target_for_service(service, env)
+
+    # Synced-disk fast path before live fan-out.
+    if not refresh:
+        try:
+            from specs.catalog.openapi_sync import delete_synced_openapi, load_synced_openapi
+
+            synced_fast = load_synced_openapi(service, env)
+            if synced_fast and isinstance(synced_fast.get("document"), dict):
+                if bases and not _openapi_url_belongs(
+                    service,
+                    bases or ([primary_target] if primary_target else []),
+                    str(synced_fast.get("openapi_url") or ""),
+                ):
+                    delete_synced_openapi(service, env)
+                    synced_fast = None
+            if synced_fast and isinstance(synced_fast.get("document"), dict):
+                doc = synced_fast["document"]
+                info = doc.get("info") if isinstance(doc.get("info"), dict) else {}
+                paths = doc.get("paths") if isinstance(doc.get("paths"), dict) else {}
+                result = {
+                    "service": service,
+                    "environment": env,
+                    "runtime": runtime,
+                    "target_url": synced_fast.get("target_url") or primary_target,
+                    "openapi_url": synced_fast.get("openapi_url") or "",
+                    "openapi_url_cluster": synced_fast.get("openapi_url") or "",
+                    "openapi_path": preferred,
+                    "ok": True,
+                    "openapi": str(doc.get("openapi") or doc.get("swagger") or ""),
+                    "title": info.get("title") or synced_fast.get("title"),
+                    "version": info.get("version") or synced_fast.get("version"),
+                    "description": info.get("description"),
+                    "servers": doc.get("servers") or [],
+                    "path_count": len(paths),
+                    "operation_count": sum(
+                        1
+                        for item in paths.values()
+                        if isinstance(item, dict)
+                        for m in ("get", "post", "put", "patch", "delete", "head", "options")
+                        if m in item
+                    ),
+                    "document": doc,
+                    "source": synced_fast.get("source") or "synced-cache",
+                    "synced_at": synced_fast.get("synced_at"),
+                    "registration": _registration_payload(service, reg, oas, runtime),
+                }
+                _openapi_doc_cache[cache_key] = (time.time(), result)
+                return result
+        except Exception as exc:
+            logger.info("OpenAPI synced fast-path skipped for %s: %s", service, exc)
 
     for target in bases:
         for path in path_candidates:
@@ -1289,14 +1412,22 @@ def _load_baked_apis(service: str) -> dict[str, Any]:
     return {"base_url": data.get("base_url"), "apis": apis, "source": "baked"}
 
 
-def load_service_apis(service: str, environment: str | None = None) -> dict[str, Any]:
+def load_service_apis(
+    service: str,
+    environment: str | None = None,
+    *,
+    refresh: bool = False,
+) -> dict[str, Any]:
     """
-    Prefer external spt.yaml + live OpenAPI; fall back to baked catalog/<service>/apis.yaml.
+    Prefer synced OpenAPI cache, then live fetch, then baked catalog/<service>/apis.yaml.
+    Pass refresh=True (or ?refresh=1 on HTTP) to force live OpenAPI re-fetch.
     """
     env = environment or settings.default_environment
     reg = load_registration(service)
     if reg and (reg.get("openapi") is not None or reg.get("runtime")):
-        return _apis_from_openapi_registration(reg, environment=env)
+        return _apis_from_openapi_registration(
+            reg, environment=env, refresh=refresh
+        )
     # Registration with explicit apis (escape hatch) — still no auth block required
     if reg and isinstance(reg.get("apis"), list) and reg["apis"]:
         return {
@@ -1325,17 +1456,6 @@ def _substitute(value: str, ctx: dict[str, str], env_ctx: dict[str, str] | None 
     return out
 
 
-def _substitute_any(value: Any, ctx: dict[str, str], env_ctx: dict[str, str] | None = None) -> Any:
-    """Deep-substitute {{vars}} in strings; preserve dict/list/number/bool structure."""
-    if isinstance(value, dict):
-        return {k: _substitute_any(v, ctx, env_ctx) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_substitute_any(v, ctx, env_ctx) for v in value]
-    if isinstance(value, str):
-        return _substitute(value, ctx, env_ctx)
-    return value
-
-
 def build_env_ctx(config: dict[str, Any]) -> dict[str, str]:
     payloads = config.get("payloads") or {}
     auth = payloads.get("auth_env") or {}
@@ -1348,93 +1468,10 @@ def build_env_ctx(config: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def checks_for_expect_status(expect: Any) -> list[str]:
-    """Map expected HTTP status to k6 check rules (status_2xx or status_N)."""
-    if expect is None:
-        return ["status_2xx"]
-    try:
-        code = int(expect)
-    except (TypeError, ValueError):
-        return ["status_2xx"]
-    if 200 <= code < 300:
-        return ["status_2xx"]
-    return [f"status_{code}"]
-
-
-def _expect_map_from_config(config: dict[str, Any]) -> dict[str, int]:
-    payloads = config.get("payloads") or {}
-    raw = payloads.get("expect_status_by_api") or {}
-    out: dict[str, int] = {}
-    if isinstance(raw, dict):
-        for k, v in raw.items():
-            try:
-                out[str(k)] = int(v)
-            except (TypeError, ValueError):
-                continue
-    return out
-
-
-def _case_kind_map_from_config(config: dict[str, Any]) -> dict[str, str]:
-    payloads = config.get("payloads") or {}
-    raw = payloads.get("case_kind_by_api") or {}
-    out: dict[str, str] = {}
-    if isinstance(raw, dict):
-        for k, v in raw.items():
-            if v is not None and str(v).strip():
-                out[str(k)] = str(v).strip().lower()
-    return out
-
-
-def _payload_set_row(
-    *,
-    api_id: str,
-    override: dict[str, Any],
-    expect_map: dict[str, int],
-    case_kind_map: dict[str, str],
-) -> dict[str, Any]:
-    expect = expect_map.get(api_id)
-    if expect is None and override.get("expect_status") is not None:
-        try:
-            expect = int(override["expect_status"])
-        except (TypeError, ValueError):
-            expect = None
-    case_kind = case_kind_map.get(api_id) or override.get("case_kind") or "happy"
-    row: dict[str, Any] = {
-        "id": api_id,
-        "name": str(override.get("name") or api_id),
-        "method": str(override.get("method") or "GET").upper(),
-        "path": str(override.get("path") or "/"),
-        "headers": override.get("headers") if isinstance(override.get("headers"), dict) else {},
-        "query": override.get("query") if isinstance(override.get("query"), dict) else {},
-        "path_params": (
-            override.get("path_params") if isinstance(override.get("path_params"), dict) else {}
-        ),
-        "body": override.get("body"),
-        "checks": checks_for_expect_status(expect if expect is not None else 200),
-        "source": "payload-set",
-        "case_kind": str(case_kind).strip().lower(),
-    }
-    if expect is not None:
-        row["expect_status"] = int(expect)
-    else:
-        row["expect_status"] = 200
-    return row
-
-
 def resolve_api(api: dict[str, Any], ctx: dict[str, str], env_ctx: dict[str, str]) -> dict[str, Any]:
     resolved = dict(api)
     resolved["name"] = _substitute(str(api.get("name", api.get("id", ""))), ctx, env_ctx)
-    path = _substitute(str(api.get("path", "/")), ctx, env_ctx)
-    path_params: dict[str, str] = {}
-    for k, v in (api.get("path_params") or {}).items():
-        if v is None:
-            continue
-        val = _substitute(str(v), ctx, env_ctx)
-        if val:
-            path_params[str(k)] = val
-            path = path.replace("{" + str(k) + "}", val)
-    resolved["path"] = path
-    resolved["path_params"] = path_params
+    resolved["path"] = _substitute(str(api.get("path", "/")), ctx, env_ctx)
     headers = {}
     for k, v in (api.get("headers") or {}).items():
         val = _substitute(str(v), ctx, env_ctx)
@@ -1444,36 +1481,19 @@ def resolve_api(api: dict[str, Any], ctx: dict[str, str], env_ctx: dict[str, str
     token = str(env_ctx.get("SPT_AUTH_TOKEN") or "").strip()
     if token and not any(str(k).lower() == "authorization" for k in headers):
         headers["Authorization"] = token
+    resolved["headers"] = headers
     query: dict[str, str] = {}
     for k, v in (api.get("query") or {}).items():
         val = _substitute(str(v), ctx, env_ctx)
         if val:
             query[str(k)] = val
     resolved["query"] = query
-    # Keep JSON body as object/list (not Python str(dict)) so k6 can JSON.stringify
-    # and Spring accepts application/json instead of application/octet-stream.
     if api.get("body") is not None:
-        resolved["body"] = _substitute_any(api["body"], ctx, env_ctx)
+        resolved["body"] = _substitute(str(api["body"]), ctx, env_ctx)
     else:
         resolved["body"] = None
-    if resolved["body"] is not None and isinstance(resolved["body"], (dict, list)):
-        if not any(str(k).lower() == "content-type" for k in headers):
-            headers["Content-Type"] = "application/json"
-    resolved["headers"] = headers
     resolved["method"] = str(api.get("method", "GET")).upper()
-    expect = api.get("expect_status")
-    if expect is not None:
-        try:
-            resolved["expect_status"] = int(expect)
-        except (TypeError, ValueError):
-            resolved["expect_status"] = 200
-    if api.get("case_kind"):
-        resolved["case_kind"] = str(api.get("case_kind")).strip().lower()
-    # Prefer explicit checks; else derive from expect_status (data-gen technical/validation).
-    if api.get("checks"):
-        resolved["checks"] = list(api.get("checks") or ["status_2xx"])
-    else:
-        resolved["checks"] = checks_for_expect_status(resolved.get("expect_status"))
+    resolved["checks"] = list(api.get("checks") or ["status_2xx"])
     return resolved
 
 
@@ -1586,146 +1606,58 @@ def apis_for_config(
     }
     base_url = resolve_base_url(config, catalog.get("base_url"), ctx)
     apis = merge_api_overrides(catalog.get("apis") or [], api_overrides)
-    expect_map = _expect_map_from_config(config)
-    case_kind_map = _case_kind_map_from_config(config)
     selected = api_ids if api_ids is not None else config.get("selected_api_ids")
     if selected:
         want = {str(x) for x in selected if x}
-        # Data-gen / payload-set suites select ids that may not exist in the OpenAPI
-        # catalog (slug mismatch, or multiple variants per method+path). Prefer
-        # api_overrides rows when present so suite runs are payload-set driven.
-        override_rows = [
-            o for o in (api_overrides or []) if isinstance(o, dict) and str(o.get("id") or "") in want
-        ]
-        if override_rows and len({str(o.get("id")) for o in override_rows}) >= len(want):
-            by_id = {str(o["id"]): o for o in override_rows}
-            apis = []
-            for aid in selected:
-                aid_s = str(aid)
-                if aid_s not in want or aid_s not in by_id:
-                    continue
-                apis.append(
-                    _payload_set_row(
-                        api_id=aid_s,
-                        override=by_id[aid_s],
-                        expect_map=expect_map,
-                        case_kind_map=case_kind_map,
-                    )
-                )
-        else:
-            apis = [a for a in apis if str(a.get("id")) in want]
-            # Stamp expect/checks onto catalog rows when suite map has them.
-            stamped: list[dict[str, Any]] = []
-            for a in apis:
-                row = dict(a)
-                aid_s = str(row.get("id") or "")
-                if aid_s in expect_map:
-                    row["expect_status"] = expect_map[aid_s]
-                    row["checks"] = checks_for_expect_status(expect_map[aid_s])
-                if aid_s in case_kind_map:
-                    row["case_kind"] = case_kind_map[aid_s]
-                stamped.append(row)
-            apis = stamped
-            found = {str(a.get("id")) for a in apis if a.get("id")}
-            missing = sorted(want - found)
-            if missing and override_rows:
-                # Partial: keep catalog hits and fill gaps from overrides
-                have = {str(a.get("id")) for a in apis if a.get("id")}
-                for o in override_rows:
-                    oid = str(o.get("id") or "")
-                    if not oid or oid in have:
-                        continue
-                    apis.append(
-                        _payload_set_row(
-                            api_id=oid,
-                            override=o,
-                            expect_map=expect_map,
-                            case_kind_map=case_kind_map,
-                        )
-                    )
-                    have.add(oid)
-                missing = sorted(want - have)
-            if missing:
-                # Stale suite ids (old OpenAPI / __v__ variants / removed ops) must not
-                # block rerun of the APIs that still resolve from catalog or payload set.
-                logger.warning(
-                    "Dropping %s unknown api_id(s) for %s: %s",
-                    len(missing),
-                    service,
-                    ", ".join(missing[:24]) + ("…" if len(missing) > 24 else ""),
-                )
-                if not apis:
-                    raise ValueError(
-                        f"Unknown api_id(s) for service {service}: {', '.join(missing)}"
-                    )
-    else:
-        # Full catalog/payload run: still honor expect_status_by_api when present.
-        stamped = []
+        # Profiles / data-gen often store OpenAPI operationId (e.g. get_v1_market-data_ipo)
+        # while catalog `id` is dotted (get.v1.market.data.ipo). Accept either.
+        matched: list[dict[str, Any]] = []
+        found: set[str] = set()
         for a in apis:
-            row = dict(a)
-            aid_s = str(row.get("id") or "")
-            if aid_s in expect_map:
-                row["expect_status"] = expect_map[aid_s]
-                row["checks"] = checks_for_expect_status(expect_map[aid_s])
-            if aid_s in case_kind_map:
-                row["case_kind"] = case_kind_map[aid_s]
-            stamped.append(row)
-        apis = stamped
+            aid = str(a.get("id") or "")
+            oid = str(a.get("operation_id") or "")
+            hit = (aid and aid in want) or (oid and oid in want)
+            if not hit:
+                continue
+            matched.append(a)
+            if aid and aid in want:
+                found.add(aid)
+            if oid and oid in want:
+                found.add(oid)
+        apis = matched
+        missing = sorted(want - found)
+        if missing and not matched:
+            raise ValueError(f"Unknown api_id(s) for service {service}: {', '.join(missing)}")
+        if missing and matched:
+            # Degraded OpenAPI (e.g. springdoc SOE) — keep known APIs, drop stale profile ids.
+            logger.warning(
+                "Dropping unknown api_id(s) for %s (kept %s): %s",
+                service,
+                len(matched),
+                ", ".join(missing[:12]) + ("…" if len(missing) > 12 else ""),
+            )
     return base_url, [resolve_api(a, ctx, env_ctx) for a in apis if a.get("id")]
-
-
-# Built-in CI presets (commit→SPT). Not required in baked catalog YAML.
-_CI_PRESETS: dict[str, dict[str, Any]] = {
-    "ci-smoke": {
-        "vus": 1,
-        "iterations": 1,
-        "dataset_profile": "working",
-        "run_profile": "debug",
-    },
-    "ci-load": {
-        "vus": 10,
-        "iterations": 100,
-        "dataset_profile": "full",
-        "run_profile": "load",
-        "stages": [
-            {"duration": "30s", "target": 1},
-            {"duration": "45s", "target": 5},
-            {"duration": "45s", "target": 10},
-        ],
-    },
-}
 
 
 def apply_preset(config: dict[str, Any], preset: str | None) -> dict[str, Any]:
     if not preset:
         return config
-    key = str(preset).strip().lower()
     catalog = load_catalog()
-    presets = dict(catalog.get("load_presets") or {})
-    presets.update(_CI_PRESETS)
-    p = presets.get(key) or presets.get(preset)
+    presets = catalog.get("load_presets") or {}
+    p = presets.get(preset)
     if not p:
         return config
     cfg = dict(config)
     payloads = dict(cfg.get("payloads") or {})
     bench = dict(payloads.get("bench_run") or {})
-    # Copy load knobs only; dataset_profile / run_profile applied below.
-    for k, v in p.items():
-        if k in {"dataset_profile", "run_profile"}:
-            continue
-        bench[k] = v
-    if "iterations" in p and "stages" not in p:
+    bench.update(p)
+    if "iterations" in p:
         bench.pop("duration", None)
-    elif "duration" in p and "stages" not in p:
+    elif "duration" in p:
         bench.pop("iterations", None)
-    if p.get("stages"):
-        bench["stages"] = list(p["stages"])
     payloads["bench_run"] = bench
-    if p.get("dataset_profile"):
-        payloads["dataset_profile"] = p["dataset_profile"]
-        cfg["dataset_profile"] = p["dataset_profile"]
     cfg["payloads"] = payloads
-    cfg["run_profile"] = str(p.get("run_profile") or "load")
+    cfg["run_profile"] = "load"
     return cfg
 
 
@@ -1741,7 +1673,6 @@ def apply_run_profile(config: dict[str, Any], profile: str | None) -> dict[str, 
         bench["vus"] = 1
         bench["duration"] = "1s"
         bench["iterations"] = 1
-        bench.pop("stages", None)
     payloads["bench_run"] = bench
     cfg["payloads"] = payloads
     return cfg

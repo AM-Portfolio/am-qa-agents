@@ -19,11 +19,22 @@ vault:
 ingress:
   annotations:
     traefik.ingress.kubernetes.io/router.priority: "100"
+    # CORS only — never strip /qa (ROOT_PATH=/qa; portal is /qa/ui). Same as dig live.
+    # Do not attach strip-prefix-apps (it strips /qa and 404s the Flutter SPA).
     traefik.ingress.kubernetes.io/router.middlewares: >-
-      am-apps-preprod-global-cors@kubernetescrd,
-      am-apps-preprod-strip-prefix-apps@kubernetescrd
+      am-apps-preprod-global-cors@kubernetescrd
   hosts:
-    - host: am.asrax.in
+    - host: am-preprod.asrax.in
+      paths:
+        - path: /qa
+          pathType: Prefix
+        - path: /qa/ui
+          pathType: Prefix
+        - path: /spt-poc
+          pathType: Prefix
+        - path: /ui-test
+          pathType: Prefix
+    - host: qa-preprod.asrax.in
       paths:
         - path: /qa
           pathType: Prefix
@@ -36,6 +47,11 @@ env:
   APP_ENV: preprod
   QA_AGENT_ENV: preprod
   DEFAULT_ENVIRONMENT: preprod
+  # Keycloak SSO credentials for preprod will be supplied via Vault
+  # (apps/data/preprod/services/am-qa-agents) once preprod realm setup is completed.
+  # KEYCLOAK_REALM: "am-qa-agents-preprod"
+  # KEYCLOAK_IDP_ALIAS: "am-preprod"
+  # KEYCLOAK_ISSUER: "https://auth.asrax.in/realms/am-qa-agents-preprod"
   ROOT_PATH: /qa
   LOG_LEVEL: INFO
   TEMPORAL_NAMESPACE: qa-agent
@@ -43,4 +59,4 @@ env:
   TOOL_AGENT_BASE_URL: "http://am-tool-agent.am-apps-preprod.svc.cluster.local:8141"
   GNX_MCP_URL: "https://gitnexus.asrax.in"
   KEYCLOAK_TOKEN_URL: "http://auth.munish.org/auth/realms/am-preprod-realm/protocol/openid-connect/token"
-  SPT_PUBLIC_BASE_URL: "https://am.asrax.in/qa"
+  SPT_PUBLIC_BASE_URL: "https://am-preprod.asrax.in/qa"

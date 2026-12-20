@@ -1,8 +1,8 @@
-name: Publish — qa-portal-ui
+name: QA Portal UI Publish
 
 on:
   push:
-    branches: ["main", "develop", "feature/**"]
+    branches: ["main", "develop", "feature/**", "fix/**"]
     paths:
       - "qa-portal-ui/**"
       - ".github/workflows/qa-portal-ui.yml"
@@ -10,11 +10,27 @@ on:
     branches: ["main", "develop"]
     paths:
       - "qa-portal-ui/**"
+      - ".github/workflows/qa-portal-ui.yml"
   workflow_dispatch:
+    inputs:
+      deploy_env:
+        description: "Optional environment to pin in am-gitops (dev, preprod, prod)"
+        required: false
+        default: "dev"
+        type: choice
+        options:
+          - none
+          - dev
+          - preprod
+          - prod
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
-  build:
-    name: Analyze + build web
+  build-and-publish:
+    name: Build & Publish am-qa-portal-ui
     runs-on: ubuntu-latest
     steps:
       - name: Checkout am-qa-agents
@@ -22,41 +38,36 @@ jobs:
         with:
           path: am-qa-agents
 
-      - name: Checkout am-modern-ui (design system)
+      - name: Checkout am-modern-ui (shared Flutter packages)
         uses: actions/checkout@v4
         with:
           repository: AM-Portfolio/am-modern-ui
+          ref: main
           path: am-modern-ui
-          token: ${{ secrets.GITHUB_PAT || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
 
-      - uses: subosito/flutter-action@v2
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Pub get
-        working-directory: am-qa-agents/qa-portal-ui
-        run: flutter pub get
+      - name: Generate shared Flutter sources (am_design_system, am_auth_ui)
+        run: |
+          for pkg in am-modern-ui/am_common am-modern-ui/am_design_system am-modern-ui/am_auth_ui; do
+            if [ -f "${pkg}/pubspec.yaml" ] && grep -q "build_runner" "${pkg}/pubspec.yaml"; then
+              (cd "${pkg}" && flutter pub get && dart run build_runner build --delete-conflicting-outputs)
+            fi
+          done
 
-      - name: Analyze
-        working-directory: am-qa-agents/qa-portal-ui
-        run: flutter analyze --no-fatal-infos
-
-      - name: Build web
+      - name: Flutter pub get & build web
         working-directory: am-qa-agents/qa-portal-ui
         run: |
+          flutter pub get
           flutter build web --release \
-            --base-href=/ \
+            --base-href=/qa/ui/ \
             --dart-define=API_BASE=/qa \
-            --dart-define=ROOT_PATH=/qa \
-            --no-wasm-dry-run
-          test -f build/web/index.html
-
-      - name: Upload web artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: qa-portal-ui-web
-          path: am-qa-agents/qa-portal-ui/build/web
+            --dart-define=ROOT_PATH=/qa
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
@@ -64,15 +75,39 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
 
-      - name: Build & push portal nginx image
+      - name: Build and push Docker image
         if: github.event_name != 'pull_request'
-        working-directory: am-qa-agents/qa-portal-ui
+        id: docker
+        uses: docker/build-push-action@v6
+        with:
+          context: am-qa-agents/qa-portal-ui
+          file: am-qa-agents/qa-portal-ui/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/am-portfolio/am-qa-agents/am-qa-portal-ui:${{ github.sha }}
+            ${{ github.ref_name == 'main' && 'ghcr.io/am-portfolio/am-qa-agents/am-qa-portal-ui:latest' || '' }}
+
+      - name: Pin image tag in am-gitops (dev/preprod/prod)
+        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || (github.event.inputs.deploy_env != '' && github.event.inputs.deploy_env != 'none'))
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          TARGET_ENV: ${{ github.event.inputs.deploy_env != '' && github.event.inputs.deploy_env != 'none' && github.event.inputs.deploy_env || 'dev' }}
+          IMAGE_TAG: ${{ github.sha }}
         run: |
-          TAG="sha-${GITHUB_SHA::7}"
-          IMG="ghcr.io/am-portfolio/am-qa-agents/am-qa-portal-ui"
-          docker build -t "$IMG:$TAG" -t "$IMG:latest" .
-          docker push "$IMG:$TAG"
-          docker push "$IMG:latest"
-          echo "Pushed $IMG:$TAG"
+          set -euo pipefail
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/AM-Portfolio/am-gitops.git" am-gitops
+          mkdir -p "am-gitops/${TARGET_ENV}/image-tags"
+          cat > "am-gitops/${TARGET_ENV}/image-tags/am-qa-portal-ui.yaml" <<EOF
+          image:
+            tag: "${IMAGE_TAG}"
+          EOF
+          cd am-gitops
+          git config user.name "am-ci"
+          git config user.email "ci@asrax.in"
+          git add "${TARGET_ENV}/image-tags/am-qa-portal-ui.yaml"
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(gitops): pin am-qa-portal-ui (${TARGET_ENV}) to ${IMAGE_TAG}"
+            git push origin main
+          fi

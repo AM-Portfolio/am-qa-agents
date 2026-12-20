@@ -1,0 +1,11 @@
+environment: dr
+
+ingress:
+  enabled: true
+  hosts:
+    - host: qa-dr.asrax.in
+      paths:
+        - path: /qa/ui
+          pathType: Prefix
+        - path: /
+          pathType: Exact

@@ -1,12 +1,12 @@
+﻿import 'package:am_design_system/am_design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../../../core/di/injection.dart';
 import '../../../../core/router/app_router.dart';
-import 'package:am_design_system/am_design_system.dart';
+import '../../../execute/data/execute_repository.dart';
 
-part 'coverage_suite.part.dart';
-part 'coverage_case.part.dart';
-
-/// Category → suites → plain-English cases (Services + Specs Use cases tab).
+/// Few runnable SPTs per service (capped). Each SPT expands to pick profile / load / run.
 class CoverageBoard extends StatefulWidget {
   const CoverageBoard({
     super.key,
@@ -21,7 +21,6 @@ class CoverageBoard extends StatefulWidget {
   final List<Map<String, dynamic>> useCases;
   final String serviceId;
   final String environment;
-  /// When set (e.g. Specs), used instead of the Execute-bar snackbar.
   final VoidCallback? onRun;
 
   @override
@@ -29,82 +28,123 @@ class CoverageBoard extends StatefulWidget {
 }
 
 class _CoverageBoardState extends State<CoverageBoard> {
-  static const _categories = <String>[
-    'All',
-    'Setup',
-    'Functional',
-    'Negative',
-    'Boundary',
-    'Integration',
-    'Security',
-    'Catalog',
+  /// Hard cap — Services page stays scannable; invent/catalog excess is dropped.
+  static const _maxSpts = 4;
+
+  static const _preferredIds = <String>[
+    'happy_flow',
+    'validation',
+    'data_generator',
+    'openapi_load',
   ];
 
   static const _fallback = <String, (String, String, String, String)>{
     'data_generator': (
-      'Level 0',
+      'SPT 0',
       'Data preparation',
       'Setup',
-      'Create or seed the data this service needs before other tests run.',
+      'Seed or prepare data this service needs before other checks.',
     ),
     'happy_flow': (
-      'Level 1',
-      'Happy path validation',
+      'SPT 1',
+      'Happy path',
       'Functional',
-      'Confirm the main success journey works end-to-end for a normal user.',
-    ),
-    'level2_alt_path': (
-      'Level 2',
-      'Alternate path validation',
-      'Functional',
-      'Confirm a different valid order of calls still reaches a good outcome.',
+      'Main success journey for a normal user (OpenAPI / invent cases).',
     ),
     'validation': (
-      'Level 2',
+      'SPT 2',
       'Input validation',
       'Negative',
-      'Confirm bad or incomplete input is rejected with a clear client error.',
+      'Bad or incomplete input is rejected with a clear client error.',
     ),
-    'level3_edge': (
-      'Level 3',
-      'Edge case validation',
-      'Boundary',
-      'Confirm awkward but legal values and boundary conditions behave safely.',
-    ),
-    'null_point': (
-      'Level 3',
-      'Missing resource validation',
-      'Negative',
-      'Confirm unknown or missing resources return not-found or empty results.',
-    ),
-    'tweak_data': (
-      'Level 3',
-      'State change validation',
-      'Functional',
-      'Confirm a small legitimate update changes what the service returns later.',
-    ),
-    'level4_state': (
-      'Level 4',
-      'Lifecycle validation',
-      'Integration',
-      'Confirm multi-step lifecycle transitions (pause, resume, cancel, upgrade).',
-    ),
-    'level5_abuse': (
-      'Level 5',
-      'Abuse & illegal transition',
-      'Security',
-      'Confirm illegal or abusive state toggles are blocked without breaking the service.',
-    ),
-    'security': (
-      'Level 5',
-      'Auth & access control',
-      'Security',
-      'Confirm protected APIs reject missing or wrong credentials.',
+    'openapi_load': (
+      'SPT 3',
+      'API load (OpenAPI)',
+      'Load',
+      'k6 against this service OpenAPI surface — pick profile and load below.',
     ),
   };
 
-  String _category = 'All';
-  final Set<String> _expanded = {'happy_flow'};
+  static const _loadPresets = <String, (int, int)>{
+    '1-call': (1, 1),
+    'smoke': (2, 5),
+    'light': (5, 20),
+    'medium': (10, 50),
+    'heavy': (25, 100),
+  };
+
+  String? _expandedId = 'openapi_load';
+  List<Map<String, dynamic>> _profiles = const [];
+  bool _profilesLoading = true;
+  String? _profilesError;
+
+  /// Per-SPT run picks (profile id, load key, test type).
+  final Map<String, _RunPick> _picks = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfiles();
+  }
+
+  @override
+  void didUpdateWidget(covariant CoverageBoard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.serviceId != widget.serviceId ||
+        oldWidget.environment != widget.environment) {
+      _picks.clear();
+      _loadProfiles();
+    }
+  }
+
+  Future<void> _loadProfiles() async {
+    setState(() {
+      _profilesLoading = true;
+      _profilesError = null;
+    });
+    try {
+      final all = await getIt<ExecuteRepository>().listConfigs();
+      final svc = widget.serviceId;
+      final matched = all.where((c) {
+        final s = '${c['service'] ?? ''}'.trim();
+        return s.isEmpty || s == svc;
+      }).toList();
+      if (!mounted) return;
+      setState(() {
+        _profiles = matched.isNotEmpty ? matched : all;
+        _profilesLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _profiles = const [];
+        _profilesLoading = false;
+        _profilesError = '$e';
+      });
+    }
+  }
+
+  _RunPick _pickFor(String sptId) {
+    return _picks.putIfAbsent(
+      sptId,
+      () => _RunPick(
+        profileId: _defaultProfileId(),
+        loadKey: sptId == 'openapi_load' ? 'smoke' : '1-call',
+        testType: 'k6',
+      ),
+    );
+  }
+
+  String? _defaultProfileId() {
+    if (_profiles.isEmpty) return null;
+    final svc = widget.serviceId;
+    final hit = _profiles.cast<Map<String, dynamic>?>().firstWhere(
+          (c) => '${c?['service'] ?? ''}' == svc,
+          orElse: () => null,
+        );
+    final c = hit ?? _profiles.first;
+    return '${c['id'] ?? c['name'] ?? ''}';
+  }
 
   Color _catColor(String cat) {
     switch (cat) {
@@ -114,14 +154,8 @@ class _CoverageBoardState extends State<CoverageBoard> {
         return const Color(0xFF3DDC97);
       case 'Negative':
         return const Color(0xFFFFB020);
-      case 'Boundary':
-        return const Color(0xFFB388FF);
-      case 'Integration':
+      case 'Load':
         return const Color(0xFF4DD0E1);
-      case 'Security':
-        return const Color(0xFFFF6B6B);
-      case 'Catalog':
-        return const Color(0xFF90A4AE);
       default:
         return AppColors.primary;
     }
@@ -133,7 +167,7 @@ class _CoverageBoardState extends State<CoverageBoard> {
   ) {
     if (skill != null) {
       return (
-        '${skill['level'] ?? _fallback[id]?.$1 ?? 'Suite'}',
+        '${skill['level'] ?? _fallback[id]?.$1 ?? 'SPT'}',
         '${skill['display_name'] ?? _fallback[id]?.$2 ?? id}',
         '${skill['category'] ?? _fallback[id]?.$3 ?? 'Other'}',
         '${skill['plain_english'] ?? skill['summary'] ?? _fallback[id]?.$4 ?? ''}',
@@ -141,127 +175,106 @@ class _CoverageBoardState extends State<CoverageBoard> {
     }
     final fb = _fallback[id];
     if (fb != null) return fb;
-    return ('Suite', id.replaceAll('_', ' '), 'Other', '');
+    return ('SPT', id.replaceAll('_', ' '), 'Other', '');
   }
 
-  String _plainTitle(String raw) {
-    var t = raw.trim();
-    if (t.toLowerCase().startsWith('seed:')) {
-      return 'Baseline seed for this suite';
-    }
-    if (t.isEmpty) return 'Untitled test case';
-    // already sentence-like from invent
-    if (t.contains(' ') && !t.startsWith('/')) return t;
-    return t.replaceAll('_', ' ');
-  }
-
-  String _plainStep(String step) {
-    final s = step.trim();
-    if (s.isEmpty) return 'No API call recorded';
-    final m = RegExp(r'^(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(.+)$', caseSensitive: false)
-        .firstMatch(s);
-    if (m == null) return s;
-    final method = m.group(1)!.toUpperCase();
-    final path = m.group(2)!.trim();
-    final leaf = path.split('?').first.split('/').where((p) => p.isNotEmpty).toList();
-    final tip = leaf.isEmpty ? 'resource' : leaf.last.replaceAll('-', ' ').replaceAll('_', ' ');
-    switch (method) {
-      case 'GET':
-        return 'Read $tip';
-      case 'POST':
-        return 'Create or submit $tip';
-      case 'PUT':
-      case 'PATCH':
-        return 'Update $tip';
-      case 'DELETE':
-        return 'Delete $tip';
-      default:
-        return '$method $tip';
-    }
-  }
-
-  void _openRuns() {
-    final svc = widget.serviceId;
-    if (svc.isEmpty) {
-      context.go(AppRoutes.runs);
-      return;
-    }
-    context.go('${AppRoutes.runs}?service=$svc');
-  }
-
-  void _openOpenApi() {
-    final svc = widget.serviceId;
-    context.go(svc.isEmpty ? AppRoutes.specs : '${AppRoutes.specs}?spec=$svc');
-  }
-
-  void _focusExecute() {
-    if (widget.onRun != null) {
-      widget.onRun!();
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Use the Execute bar above to run ${widget.serviceId.isEmpty ? 'this service' : widget.serviceId} '
-          '(${widget.environment}). Choose a config, then press Run.',
-        ),
-        behavior: SnackBarBehavior.floating,
-        action: SnackBarAction(label: 'All runs', onPressed: _openRuns),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  List<_SuiteView> _buildSuites() {
     final bySkill = <String, List<Map<String, dynamic>>>{};
-    final orphan = <Map<String, dynamic>>[];
     for (final u in widget.useCases) {
       final sk = '${u['skill'] ?? ''}'.trim();
-      if (sk.isEmpty) {
-        orphan.add(u);
-      } else {
-        bySkill.putIfAbsent(sk, () => []).add(u);
-      }
+      if (sk.isEmpty) continue;
+      bySkill.putIfAbsent(sk, () => []).add(u);
     }
     final skillById = <String, Map<String, dynamic>>{
       for (final s in widget.skills) '${s['id']}': s,
     };
-    final suiteIds = <String>[
-      for (final s in widget.skills) '${s['id']}',
-      for (final id in bySkill.keys)
-        if (!skillById.containsKey(id)) id,
-    ];
 
-    final suites = <_SuiteView>[
-      for (final id in suiteIds)
+    // Always offer the preferred SPT set (capped), then fill from skills if needed.
+    final ids = <String>[];
+    for (final id in _preferredIds) {
+      if (ids.length >= _maxSpts) break;
+      ids.add(id);
+    }
+    for (final s in widget.skills) {
+      if (ids.length >= _maxSpts) break;
+      final id = '${s['id']}';
+      if (id.isEmpty || ids.contains(id)) continue;
+      ids.add(id);
+    }
+
+    return [
+      for (final id in ids)
         _SuiteView(
           id: id,
           level: _meta(id, skillById[id]).$1,
           name: _meta(id, skillById[id]).$2,
           category: _meta(id, skillById[id]).$3,
           plain: _meta(id, skillById[id]).$4,
-          envAction: '${skillById[id]?['env_action'] ?? 'run'}',
           cases: bySkill[id] ?? const [],
-        ),
-      if (orphan.isNotEmpty)
-        _SuiteView(
-          id: 'catalog',
-          level: 'Catalog',
-          name: 'Service catalog flows',
-          category: 'Catalog',
-          plain: 'Hand-authored flows from the service plugin catalog.',
-          envAction: 'run',
-          cases: orphan,
+          alwaysRunnable: id == 'openapi_load' || id == 'happy_flow',
         ),
     ];
+  }
 
-    final filtered = _category == 'All'
-        ? suites
-        : suites.where((s) => s.category == _category).toList();
-    final totalCases =
-        filtered.fold<int>(0, (n, s) => n + s.cases.length);
+  void _openRuns() {
+    final svc = widget.serviceId;
+    context.go(
+      svc.isEmpty ? AppRoutes.runs : '${AppRoutes.runs}?service=$svc',
+    );
+  }
 
+  void _openProfiles() {
+    context.go(AppRoutes.profiles);
+  }
+
+  Future<void> _runSpt(_SuiteView suite) async {
+    final svc = widget.serviceId;
+    if (svc.isEmpty) return;
+    final pick = _pickFor(suite.id);
+    final load = _loadPresets[pick.loadKey] ?? (1, 1);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Starting ${suite.name} · $svc · ${pick.loadKey} '
+          '(${load.$1} VUs / ${load.$2} calls)…',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    try {
+      final exec = getIt<ExecuteRepository>();
+      final out = await exec.execute(
+        configId: pick.profileId,
+        service: svc,
+        audience: 'developer',
+        environment: widget.environment,
+        testType: pick.testType,
+        profile: pick.loadKey == '1-call' ? 'smoke' : 'load',
+        vus: load.$1,
+        calls: load.$2,
+        // openapi_load → all APIs; others → let config drive when profile set
+        apiIds: suite.id == 'openapi_load' ? null : null,
+      );
+      final runId = '${out['id'] ?? out['run_id'] ?? ''}';
+      if (runId.isNotEmpty && mounted) {
+        context.go('${AppRoutes.runs}/$runId');
+      }
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Run failed: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final suites = _buildSuites();
     final scheme = Theme.of(context).colorScheme;
+    final caseTotal = suites.fold<int>(0, (n, s) => n + s.cases.length);
 
     return GlassCard(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
@@ -276,14 +289,15 @@ class _CoverageBoardState extends State<CoverageBoard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Test suites',
+                      'Service SPTs',
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${filtered.length} suites Â· $totalCases test cases Â· ${widget.environment}',
+                      '${suites.length} max · $caseTotal invent cases · '
+                      '${widget.environment} · ${widget.serviceId}',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: AppColors.textSecondaryDark,
                           ),
@@ -292,77 +306,471 @@ class _CoverageBoardState extends State<CoverageBoard> {
                 ),
               ),
               OutlinedButton.icon(
-                onPressed: _openRuns,
-                icon: const Icon(Icons.history, size: 18),
-                label: const Text('All runs'),
+                onPressed: _openProfiles,
+                icon: const Icon(Icons.tune, size: 18),
+                label: Text(
+                  _profilesLoading
+                      ? 'Profiles…'
+                      : 'Profiles (${_profiles.length})',
+                ),
               ),
               const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: _focusExecute,
-                icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                label: const Text('Run'),
+              OutlinedButton.icon(
+                onPressed: _openRuns,
+                icon: const Icon(Icons.history, size: 18),
+                label: const Text('Runs'),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final cat in _categories)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(cat),
-                      selected: _category == cat,
-                      onSelected: (_) => setState(() => _category = cat),
-                      selectedColor: _catColor(cat).withValues(alpha: 0.28),
-                      labelStyle: TextStyle(
-                        fontWeight:
-                            _category == cat ? FontWeight.w700 : FontWeight.w500,
-                      ),
-                    ),
+          if (_profilesError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Profiles unavailable on this backend — run still uses service + load presets.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Colors.amber.shade200,
                   ),
-              ],
             ),
-          ),
-          const SizedBox(height: 16),
-          if (filtered.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Text(
-                'No suites in this category yet.',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: AppColors.textSecondaryDark,
-                    ),
-              ),
-            )
-          else
-            for (final suite in filtered) ...[
-              _SuitePanel(
-                suite: suite,
-                accent: _catColor(suite.category),
-                expanded: _expanded.contains(suite.id),
-                onToggle: () => setState(() {
-                  if (_expanded.contains(suite.id)) {
-                    _expanded.remove(suite.id);
-                  } else {
-                    _expanded.add(suite.id);
-                  }
-                }),
-                onRun: _focusExecute,
-                onAllRuns: _openRuns,
-                onOpenApi: _openOpenApi,
-                plainTitle: _plainTitle,
-                plainStep: _plainStep,
-                surface: scheme.surface,
-                outline: scheme.outlineVariant,
-              ),
-              const SizedBox(height: 12),
-            ],
+          ],
+          const SizedBox(height: 14),
+          for (final suite in suites) ...[
+            _SptPanel(
+              suite: suite,
+              accent: _catColor(suite.category),
+              expanded: _expandedId == suite.id,
+              pick: _pickFor(suite.id),
+              profiles: _profiles,
+              loadKeys: _loadPresets.keys.toList(),
+              environment: widget.environment,
+              serviceId: widget.serviceId,
+              surface: scheme.surface,
+              outline: scheme.outlineVariant,
+              onToggle: () => setState(() {
+                _expandedId = _expandedId == suite.id ? null : suite.id;
+              }),
+              onPickChanged: (p) => setState(() => _picks[suite.id] = p),
+              onRun: () => _runSpt(suite),
+              onOpenProfiles: _openProfiles,
+            ),
+            const SizedBox(height: 12),
+          ],
         ],
       ),
     );
   }
 }
 
+class _RunPick {
+  _RunPick({
+    this.profileId,
+    required this.loadKey,
+    required this.testType,
+  });
+
+  String? profileId;
+  String loadKey;
+  String testType;
+
+  _RunPick copyWith({
+    String? profileId,
+    String? loadKey,
+    String? testType,
+    bool clearProfile = false,
+  }) {
+    return _RunPick(
+      profileId: clearProfile ? null : (profileId ?? this.profileId),
+      loadKey: loadKey ?? this.loadKey,
+      testType: testType ?? this.testType,
+    );
+  }
+}
+
+class _SuiteView {
+  const _SuiteView({
+    required this.id,
+    required this.level,
+    required this.name,
+    required this.category,
+    required this.plain,
+    required this.cases,
+    this.alwaysRunnable = false,
+  });
+
+  final String id;
+  final String level;
+  final String name;
+  final String category;
+  final String plain;
+  final List<Map<String, dynamic>> cases;
+  final bool alwaysRunnable;
+}
+
+class _SptPanel extends StatelessWidget {
+  const _SptPanel({
+    required this.suite,
+    required this.accent,
+    required this.expanded,
+    required this.pick,
+    required this.profiles,
+    required this.loadKeys,
+    required this.environment,
+    required this.serviceId,
+    required this.surface,
+    required this.outline,
+    required this.onToggle,
+    required this.onPickChanged,
+    required this.onRun,
+    required this.onOpenProfiles,
+  });
+
+  final _SuiteView suite;
+  final Color accent;
+  final bool expanded;
+  final _RunPick pick;
+  final List<Map<String, dynamic>> profiles;
+  final List<String> loadKeys;
+  final String environment;
+  final String serviceId;
+  final Color surface;
+  final Color outline;
+  final VoidCallback onToggle;
+  final ValueChanged<_RunPick> onPickChanged;
+  final VoidCallback onRun;
+  final VoidCallback onOpenProfiles;
+
+  String _profileLabel(Map<String, dynamic> c) {
+    final name = '${c['name'] ?? c['id'] ?? 'profile'}';
+    final svc = '${c['service'] ?? ''}';
+    final aud = '${c['audience'] ?? ''}';
+    final bits = <String>[name];
+    if (svc.isNotEmpty) bits.add(svc);
+    if (aud.isNotEmpty) bits.add(aud);
+    return bits.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profileIds = profiles
+        .map((c) => '${c['id'] ?? c['name'] ?? ''}')
+        .where((id) => id.isNotEmpty)
+        .toList();
+    final selectedProfile =
+        profileIds.contains(pick.profileId) ? pick.profileId : null;
+
+    return Material(
+      color: surface.withValues(alpha: 0.35),
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onToggle,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: outline.withValues(alpha: 0.4)),
+          ),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(width: 5, color: accent),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                suite.level,
+                                style: TextStyle(
+                                  color: accent,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                suite.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              expanded
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          suite.plain,
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                color: AppColors.textSecondaryDark,
+                                height: 1.35,
+                              ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _Tag(suite.category, accent),
+                            _Tag(
+                              suite.cases.isEmpty
+                                  ? (suite.alwaysRunnable
+                                      ? 'runnable'
+                                      : 'no invent cases')
+                                  : '${suite.cases.length} invent cases',
+                              accent,
+                            ),
+                            FilledButton.tonalIcon(
+                              onPressed: onRun,
+                              icon: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Run SPT'),
+                            ),
+                          ],
+                        ),
+                        if (expanded) ...[
+                          const SizedBox(height: 14),
+                          Divider(color: outline.withValues(alpha: 0.5)),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Run settings',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              SizedBox(
+                                width: 220,
+                                child: InputDecorator(
+                                  decoration: const InputDecoration(
+                                    labelText: 'Service',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                  child: Text(
+                                    serviceId,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 120,
+                                child: InputDecorator(
+                                  decoration: const InputDecoration(
+                                    labelText: 'Environment',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                  child: Text(environment),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 140,
+                                child: DropdownButtonFormField<String>(
+                                  value: pick.testType,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Test type',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                  items: const [
+                                    DropdownMenuItem(
+                                      value: 'k6',
+                                      child: Text('API load (k6)'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'playwright',
+                                      child: Text('UI (Playwright)'),
+                                    ),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v == null) return;
+                                    onPickChanged(pick.copyWith(testType: v));
+                                  },
+                                ),
+                              ),
+                              SizedBox(
+                                width: 140,
+                                child: DropdownButtonFormField<String>(
+                                  value: loadKeys.contains(pick.loadKey)
+                                      ? pick.loadKey
+                                      : loadKeys.first,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Load',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                  items: [
+                                    for (final k in loadKeys)
+                                      DropdownMenuItem(
+                                        value: k,
+                                        child: Text(k),
+                                      ),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v == null) return;
+                                    onPickChanged(pick.copyWith(loadKey: v));
+                                  },
+                                ),
+                              ),
+                              SizedBox(
+                                width: 280,
+                                child: profiles.isEmpty
+                                    ? InputDecorator(
+                                        decoration: const InputDecoration(
+                                          labelText: 'Profile',
+                                          border: OutlineInputBorder(),
+                                          isDense: true,
+                                        ),
+                                        child: TextButton(
+                                          onPressed: onOpenProfiles,
+                                          child: const Text('Open Profiles'),
+                                        ),
+                                      )
+                                    : DropdownButtonFormField<String>(
+                                        value: selectedProfile,
+                                        isExpanded: true,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Profile',
+                                          border: OutlineInputBorder(),
+                                          isDense: true,
+                                        ),
+                                        items: [
+                                          for (final c in profiles)
+                                            DropdownMenuItem(
+                                              value:
+                                                  '${c['id'] ?? c['name'] ?? ''}',
+                                              child: Text(
+                                                _profileLabel(c),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                        ],
+                                        onChanged: (v) {
+                                          onPickChanged(
+                                            pick.copyWith(
+                                              profileId: v,
+                                              clearProfile: v == null,
+                                            ),
+                                          );
+                                        },
+                                      ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton.icon(
+                              onPressed: onRun,
+                              icon: const Icon(Icons.play_arrow_rounded),
+                              label: Text('Run ${suite.name}'),
+                            ),
+                          ),
+                          if (suite.cases.isNotEmpty) ...[
+                            const SizedBox(height: 14),
+                            Text(
+                              'Invent cases (${suite.cases.length})',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 6),
+                            for (var i = 0;
+                                i < suite.cases.length && i < 6;
+                                i++)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  '• ${suite.cases[i]['title'] ?? suite.cases[i]['id'] ?? 'case'}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                            if (suite.cases.length > 6)
+                              Text(
+                                '+${suite.cases.length - 6} more',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(color: accent),
+                              ),
+                          ] else ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              suite.alwaysRunnable
+                                  ? 'No invent cases on this agent — SPT still runs via OpenAPI / profile.'
+                                  : 'No invent cases for this SPT on Contabo dig yet. Use API load SPT or sync invent locally.',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: AppColors.textSecondaryDark,
+                                  ),
+                            ),
+                          ],
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag(this.text, this.color);
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: color.withValues(alpha: 0.95),
+        ),
+      ),
+    );
+  }
+}

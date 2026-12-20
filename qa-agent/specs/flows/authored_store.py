@@ -108,6 +108,37 @@ def _normalize_doc(doc: dict[str, Any], *, fid: str) -> dict[str, Any]:
                 ),
                 "expect_status": expect,
                 "label": raw.get("label") or nid,
+                # Cross-step data feed (am-specs combinations / portal compose).
+                "capture": (
+                    {str(k): v for k, v in raw["capture"].items()}
+                    if isinstance(raw.get("capture"), dict)
+                    else None
+                ),
+                "bind_query": (
+                    {str(k): v for k, v in raw["bind_query"].items()}
+                    if isinstance(raw.get("bind_query"), dict)
+                    else None
+                ),
+                "bind_path": (
+                    {str(k): v for k, v in raw["bind_path"].items()}
+                    if isinstance(raw.get("bind_path"), dict)
+                    else None
+                ),
+                "path_params": (
+                    {str(k): v for k, v in raw["path_params"].items()}
+                    if isinstance(raw.get("path_params"), dict)
+                    else None
+                ),
+                "query_override": (
+                    {str(k): v for k, v in raw["query_override"].items()}
+                    if isinstance(raw.get("query_override"), dict)
+                    else None
+                ),
+                "headers": (
+                    {str(k): v for k, v in raw["headers"].items()}
+                    if isinstance(raw.get("headers"), dict)
+                    else None
+                ),
             }
         )
     edges_in = doc.get("edges")

@@ -75,8 +75,8 @@ async def run_worker() -> None:
         activity_resolve_load_profile,
         activity_security_scan,
         activity_smoke_ui_test,
+        activity_commit_spt,
     )
-    from orchestrator.activities.commit_spt import activity_commit_spt
     from orchestrator.activities.flow_execute import activity_flow_execute
     from orchestrator.workflows import (
         AsraxReleaseOpsWorkflow,
@@ -111,13 +111,12 @@ async def run_worker() -> None:
         workflows=[
             ReleaseReadinessWorkflow,
             AsraxReleaseOpsWorkflow,
+            CommitSptWorkflow,
             ServiceOnboardPrepWorkflow,
             FlowExecuteWorkflow,
-            CommitSptWorkflow,
         ],
         activities=[
             activity_flow_execute,
-            activity_commit_spt,
             activity_classify,
             activity_resolve_load_profile,
             activity_await_index,
@@ -149,6 +148,7 @@ async def run_worker() -> None:
             activity_release_ops_publish_drive,
             activity_release_ops_cliq_final,
             activity_release_ops_complete,
+            activity_commit_spt,
             activity_onboard_analyze,
             activity_onboard_openapi_sync,
             activity_onboard_apis,

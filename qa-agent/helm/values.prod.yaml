@@ -18,13 +18,22 @@ vault:
       path: "apps/data/prod/services/am-qa-agents"
 
 ingress:
-  enabled: false
+  enabled: true
+  className: "traefik"
   annotations:
-    traefik.ingress.kubernetes.io/router.middlewares: >-
-      am-apps-prod-global-cors@kubernetescrd,
-      am-apps-prod-strip-prefix-apps@kubernetescrd
+    kubernetes.io/ingress.class: "traefik"
+    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
+    traefik.ingress.kubernetes.io/router.priority: "100"
   hosts:
     - host: am.asrax.in
+      paths:
+        - path: /qa
+          pathType: Prefix
+        - path: /spt-poc
+          pathType: Prefix
+        - path: /ui-test
+          pathType: Prefix
+    - host: qa.asrax.in
       paths:
         - path: /qa
           pathType: Prefix
@@ -37,6 +46,11 @@ env:
   APP_ENV: prod
   QA_AGENT_ENV: prod
   DEFAULT_ENVIRONMENT: prod
+  KEYCLOAK_CENTRAL_ISSUER: "https://auth.asrax.in/realms/am-realm"
+  CENTRAL_LOGIN_URL: "https://am.asrax.in/login"
+  QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "true"
+  QA_PORTAL_PROVISIONING_ENABLED: "false"
+  SPT_PORTAL_FLUTTER: "false"
   ROOT_PATH: /qa
   LOG_LEVEL: WARN
   QA_AGENT_HITL_AUTO_APPROVE: "false"

@@ -100,11 +100,7 @@ def data_gen_run_suite(
         set_active_payload_set(service, int(payload_set_version))
 
     sel = api_ids_for_suite(
-        service,
-        suite,
-        version=int(payload_set_version),
-        case_kinds=case_kinds,
-        materialize_variants=True,
+        service, suite, version=int(payload_set_version), case_kinds=case_kinds
     )
     if not sel.get("ok"):
         return {**sel, "run_ids": []}
@@ -125,7 +121,6 @@ def data_gen_run_suite(
         payload_set_version=int(payload_set_version),
         selected_api_ids=list(sel["selected_api_ids"]),
         expects=dict(sel.get("expects") or {}),
-        case_kinds=dict(sel.get("case_kinds") or {}),
     )
     from specs.security.acl import Caller
     from specs.services.execute_svc import execute_run_sync

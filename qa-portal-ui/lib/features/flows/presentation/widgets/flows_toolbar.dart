@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../cubit/flows_cubit.dart';
 import '../cubit/flows_state.dart';
+import '../utils/flows_display.dart';
 
 class FlowsToolbar extends StatelessWidget {
   const FlowsToolbar({
@@ -20,6 +21,21 @@ class FlowsToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<FlowsCubit>();
+    final rt = state.runtime;
+    final sets = (rt?['payload_sets'] is List)
+        ? List<Map<String, dynamic>>.from(
+            (rt!['payload_sets'] as List).whereType<Map>().map(
+                  (e) => Map<String, dynamic>.from(e),
+                ),
+          )
+        : <Map<String, dynamic>>[];
+    final active = rt?['active_version'];
+    final selectedRaw = rt?['selected_version'] ?? active;
+    final selectedVer = selectedRaw is int
+        ? selectedRaw
+        : int.tryParse('$selectedRaw');
+    final datasetMissing = sets.isNotEmpty && selectedVer == null;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Wrap(
@@ -63,6 +79,42 @@ class FlowsToolbar extends StatelessWidget {
             ],
             onChanged: cubit.setCredentialId,
           ),
+          if (sets.isNotEmpty)
+            Tooltip(
+              message: datasetMissing
+                  ? 'Required: pick Default / Full / Premium dataset'
+                  : 'Specs payload-set version used for request bodies',
+              child: DropdownButton<int>(
+                value: sets.any((s) =>
+                        int.tryParse('${s['version']}') == selectedVer)
+                    ? selectedVer
+                    : null,
+                hint: Text(
+                  datasetMissing ? 'Dataset required' : 'Dataset',
+                  style: TextStyle(
+                    color: datasetMissing
+                        ? Theme.of(context).colorScheme.error
+                        : null,
+                  ),
+                ),
+                items: [
+                  for (final s in sets)
+                    if (int.tryParse('${s['version']}') != null)
+                      DropdownMenuItem(
+                        value: int.parse('${s['version']}'),
+                        child: Text(
+                          payloadSetMenuLabel(s, active: active),
+                        ),
+                      ),
+                ],
+                onChanged: state.isDraft || state.selectedFlowId == null
+                    ? null
+                    : (v) {
+                        if (v == null) return;
+                        cubit.activatePayloadVersion(v, pin: true);
+                      },
+              ),
+            ),
           FilledButton.icon(
             onPressed: state.executing ||
                     state.isDraft ||

@@ -76,7 +76,8 @@ def load_examples_from_pack_dir(pack_dir: Path) -> list[dict[str, Any]]:
         if path.name.upper().startswith("README"):
             continue
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            # utf-8-sig tolerates Windows BOM from accidental PowerShell rewrites
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, json.JSONDecodeError):
             continue
         if isinstance(data, dict) and (data.get("request") or data.get("path") or data.get("api_id")):
@@ -163,7 +164,14 @@ def resolve_import_document(
             service=service, profile=profile, body=data if isinstance(data, dict) else None
         )
     if path and path.is_dir():
-        env = load_var_defaults(service, environment)
+        # …/datasets/<service>/v1/profiles/<profile> → datasets root for env defaults
+        datasets_root_guess: Path | None = None
+        try:
+            if path.name and path.parent.name == "profiles":
+                datasets_root_guess = path.parents[3]
+        except IndexError:
+            datasets_root_guess = None
+        env = load_var_defaults(service, environment, root=datasets_root_guess)
         doc = build_payload_set_doc(service, profile=profile, pack_dir=path, env=env)
         return {
             "format": "am-specs-dataset",
@@ -172,6 +180,7 @@ def resolve_import_document(
             "payload_set": doc,
             "label": doc["label"],
             "env": env,
+            "pack_dir": str(path),
         }
 
     disk_prof = disk_profile_for_suite(profile)

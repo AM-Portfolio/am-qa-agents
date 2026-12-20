@@ -42,6 +42,11 @@ COPY qa-agent qa-agent/
 # bake remains for single-pod fallback when build/web exists at build time.
 COPY qa-portal-ui qa-portal-ui/
 
+# Fail the image build if Docker context filtering drops the compiled portal bundle.
+RUN test -s qa-portal-ui/build/web/index.html \
+    && test -s qa-portal-ui/build/web/flutter_bootstrap.js \
+    && test -s qa-portal-ui/build/web/main.dart.js
+
 RUN pip install --no-cache-dir ".[temporal,pdf,otel]" tzdata \
     && (test -x qa-agent/vendor/bin/k6 && cp qa-agent/vendor/bin/k6 /usr/local/bin/k6 || true) \
     && test -x /usr/local/bin/k6 \

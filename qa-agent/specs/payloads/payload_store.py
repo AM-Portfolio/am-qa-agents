@@ -353,6 +353,29 @@ def get_payload_set(service: str, version: int | None = None) -> dict[str, Any] 
         return None
 
 
+def patch_payload_set(
+    service: str,
+    version: int,
+    *,
+    env: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Merge fields onto an existing payload set document (e.g. persist import env)."""
+    row = get_payload_set(service, int(version))
+    if not isinstance(row, dict):
+        return None
+    if isinstance(env, dict):
+        row["env"] = {
+            str(k): "" if v is None else str(v)
+            for k, v in env.items()
+            if not str(k).startswith("_")
+        }
+    row["updated_at"] = _now()
+    _set_file_path(service, int(version)).write_text(
+        json.dumps(row, indent=2, default=str), encoding="utf-8"
+    )
+    return row
+
+
 def create_payload_set(
     service: str,
     *,

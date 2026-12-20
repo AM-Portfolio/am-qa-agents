@@ -113,13 +113,29 @@ class FlowsRunLogsPanel extends StatelessWidget {
         );
     final summary = execution?['summary'];
     final status = '${execution?['status'] ?? ''}';
-    String summaryLine = status.isEmpty ? 'No execution selected' : status;
+    final eid = '${execution?['id'] ?? ''}'.trim();
+    final eidShort =
+        eid.length > 12 ? '${eid.substring(0, 12)}…' : eid;
+    String summaryLine = status.isEmpty
+        ? 'No execution selected'
+        : (eidShort.isEmpty ? status : '$status · $eidShort');
     if (summary is Map) {
       summaryLine =
-          '$status · passed=${summary['passed']} · me_plan=${summary['me_plan']} · plans=${summary['plans_count']}';
+          '$summaryLine · passed=${summary['passed']} · me_plan=${summary['me_plan']} · plans=${summary['plans_count']}';
     } else if (status.isEmpty && nodeQuickResults.isNotEmpty) {
       summaryLine = 'Quick-test results · ${nodeQuickResults.length} node(s)';
     }
+    // Ensure the live/selected run appears in the chip strip even before
+    // list refresh catches up.
+    final chipRows = <Map<String, dynamic>>[
+      if (execution != null && eid.isNotEmpty)
+        {
+          'id': eid,
+          'status': status.isEmpty ? 'running' : status,
+          'flow_id': '${execution?['flow_id'] ?? ''}',
+        },
+      ...recentExecutions.where((r) => '${r['id']}' != eid),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -192,23 +208,26 @@ class FlowsRunLogsPanel extends StatelessWidget {
             ],
           ),
         ),
-        if (recentExecutions.isNotEmpty)
+        if (chipRows.isNotEmpty)
           SizedBox(
             height: 36,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              itemCount: recentExecutions.length.clamp(0, 20),
+              itemCount: chipRows.length.clamp(0, 20),
               separatorBuilder: (_, __) => const SizedBox(width: 6),
               itemBuilder: (context, i) {
-                final row = recentExecutions[i];
+                final row = chipRows[i];
                 final id = '${row['id']}';
                 final short = id.length > 8 ? id.substring(0, 8) : id;
                 final st = '${row['status'] ?? ''}';
                 final fid = '${row['flow_id'] ?? ''}';
-                final sel = id == '${execution?['id'] ?? ''}';
+                final sel = id == eid;
                 return ActionChip(
-                  label: Text('$short · $st · $fid', style: const TextStyle(fontSize: 11)),
+                  label: Text(
+                    '$short · $st${fid.isEmpty ? '' : ' · $fid'}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
                   onPressed: () => onOpenExecution(id),
                   backgroundColor: sel
                       ? Theme.of(context).colorScheme.primaryContainer

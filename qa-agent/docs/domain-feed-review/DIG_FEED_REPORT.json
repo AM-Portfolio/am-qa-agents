@@ -1,0 +1,2090 @@
+{
+  "base": "https://am-dev.asrax.in/qa",
+  "environment": "dev",
+  "services": [
+    {
+      "id": "am-market-data",
+      "openapi": {
+        "ok": true,
+        "http": 200,
+        "out": {
+          "ok": true,
+          "service": "am-market-data",
+          "environment": "dev",
+          "source": "seed",
+          "path_count": 100,
+          "operation_count": 104,
+          "openapi_url": "am-specs://services/am-market-data/openapi",
+          "synced_at": "2026-11-09T06:57:46.105276+00:00",
+          "catalog_source": null
+        }
+      },
+      "payload_source": "am-specs-dataset+openapi",
+      "env_keys": [
+        "Authorization",
+        "basketId",
+        "date",
+        "draftId",
+        "endpointId",
+        "exchange",
+        "id",
+        "indexSymbol",
+        "interval",
+        "ipoId",
+        "isIndexSymbol",
+        "jobId",
+        "jobName",
+        "openDate",
+        "portfolioId",
+        "provider",
+        "query",
+        "schemeCode",
+        "symbol",
+        "symbols",
+        "timeFrame",
+        "token",
+        "type",
+        "userId",
+        "user_id",
+        "watchlistId"
+      ],
+      "import": {
+        "ok": true,
+        "via": "multi-profile",
+        "profiles": {
+          "default": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-market-data",
+              "format": "am-specs-dataset",
+              "label": "data-gen-default",
+              "payload_set_version": 1,
+              "imported": 123,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "provider": "{{provider}}",
+                "jobId": "{{jobId}}",
+                "jobName": "{{jobName}}",
+                "openDate": "{{openDate}}",
+                "date": "{{date}}",
+                "id": "{{id}}",
+                "endpointId": "{{endpointId}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 123,
+                "env_keys": [
+                  "Authorization",
+                  "basketId",
+                  "date",
+                  "draftId",
+                  "endpointId",
+                  "exchange",
+                  "id",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "jobId",
+                  "jobName",
+                  "openDate",
+                  "portfolioId",
+                  "provider",
+                  "query",
+                  "schemeCode",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "prod",
+              "suite": "default",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-market-data",
+                "profile": "prod",
+                "group": "data_gen",
+                "upserted": [
+                  "dg_am-market-data_prod_open_ipo_to_detail",
+                  "dg_am-market-data_prod_index_quote_cluster",
+                  "dg_am-market-data_prod_search_to_fundamentals",
+                  "dg_am-market-data_prod_watchlist_to_ltp",
+                  "dg_am-market-data_prod_mf_detail_to_history",
+                  "dg_am-market-data_prod_watchlist_create_to_items"
+                ],
+                "pruned": [],
+                "flow_ids": [
+                  "index_quote_cluster",
+                  "mf_detail_to_history",
+                  "open_ipo_to_detail",
+                  "search_to_fundamentals",
+                  "watchlist_create_to_items",
+                  "watchlist_to_ltp"
+                ],
+                "count": 6,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-market-data",
+                "profile": "prod",
+                "environment": "dev",
+                "payload_set_version": 1,
+                "workflow_sync": {
+                  "upserted": [
+                    "dg_am-market-data_prod_open_ipo_to_detail",
+                    "dg_am-market-data_prod_index_quote_cluster",
+                    "dg_am-market-data_prod_search_to_fundamentals",
+                    "dg_am-market-data_prod_watchlist_to_ltp",
+                    "dg_am-market-data_prod_mf_detail_to_history",
+                    "dg_am-market-data_prod_watchlist_create_to_items"
+                  ],
+                  "flow_ids": [
+                    "index_quote_cluster",
+                    "mf_detail_to_history",
+                    "open_ipo_to_detail",
+                    "search_to_fundamentals",
+                    "watchlist_create_to_items",
+                    "watchlist_to_ltp"
+                  ]
+                }
+              }
+            }
+          },
+          "full": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-market-data",
+              "format": "am-specs-dataset",
+              "label": "data-gen-full",
+              "payload_set_version": 2,
+              "imported": 123,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "provider": "{{provider}}",
+                "jobId": "{{jobId}}",
+                "jobName": "{{jobName}}",
+                "openDate": "{{openDate}}",
+                "date": "{{date}}",
+                "id": "{{id}}",
+                "endpointId": "{{endpointId}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 123,
+                "env_keys": [
+                  "Authorization",
+                  "basketId",
+                  "date",
+                  "draftId",
+                  "endpointId",
+                  "exchange",
+                  "id",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "jobId",
+                  "jobName",
+                  "openDate",
+                  "portfolioId",
+                  "provider",
+                  "query",
+                  "schemeCode",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "full",
+              "suite": "full",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-market-data",
+                "profile": "full",
+                "group": "data_gen",
+                "upserted": [
+                  "dg_am-market-data_full_open_ipo_to_detail",
+                  "dg_am-market-data_full_index_quote_cluster",
+                  "dg_am-market-data_full_search_to_fundamentals",
+                  "dg_am-market-data_full_watchlist_to_ltp",
+                  "dg_am-market-data_full_mf_detail_to_history",
+                  "dg_am-market-data_full_watchlist_create_to_items"
+                ],
+                "pruned": [],
+                "flow_ids": [
+                  "index_quote_cluster",
+                  "mf_detail_to_history",
+                  "open_ipo_to_detail",
+                  "search_to_fundamentals",
+                  "watchlist_create_to_items",
+                  "watchlist_to_ltp"
+                ],
+                "count": 6,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-market-data",
+                "profile": "full",
+                "environment": "dev",
+                "payload_set_version": 2,
+                "workflow_sync": {
+                  "upserted": [
+                    "dg_am-market-data_full_open_ipo_to_detail",
+                    "dg_am-market-data_full_index_quote_cluster",
+                    "dg_am-market-data_full_search_to_fundamentals",
+                    "dg_am-market-data_full_watchlist_to_ltp",
+                    "dg_am-market-data_full_mf_detail_to_history",
+                    "dg_am-market-data_full_watchlist_create_to_items"
+                  ],
+                  "flow_ids": [
+                    "index_quote_cluster",
+                    "mf_detail_to_history",
+                    "open_ipo_to_detail",
+                    "search_to_fundamentals",
+                    "watchlist_create_to_items",
+                    "watchlist_to_ltp"
+                  ]
+                }
+              }
+            }
+          },
+          "premium": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-market-data",
+              "format": "am-specs-dataset",
+              "label": "data-gen-premium",
+              "payload_set_version": 3,
+              "imported": 123,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "provider": "{{provider}}",
+                "jobId": "{{jobId}}",
+                "jobName": "{{jobName}}",
+                "openDate": "{{openDate}}",
+                "date": "{{date}}",
+                "id": "{{id}}",
+                "endpointId": "{{endpointId}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 123,
+                "env_keys": [
+                  "Authorization",
+                  "basketId",
+                  "date",
+                  "draftId",
+                  "endpointId",
+                  "exchange",
+                  "id",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "jobId",
+                  "jobName",
+                  "openDate",
+                  "portfolioId",
+                  "provider",
+                  "query",
+                  "schemeCode",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "premium",
+              "suite": "premium",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-market-data",
+                "profile": "premium",
+                "group": "data_gen",
+                "upserted": [
+                  "dg_am-market-data_premium_open_ipo_to_detail",
+                  "dg_am-market-data_premium_index_quote_cluster",
+                  "dg_am-market-data_premium_search_to_fundamentals",
+                  "dg_am-market-data_premium_watchlist_to_ltp",
+                  "dg_am-market-data_premium_mf_detail_to_history",
+                  "dg_am-market-data_premium_watchlist_create_to_items"
+                ],
+                "pruned": [],
+                "flow_ids": [
+                  "index_quote_cluster",
+                  "mf_detail_to_history",
+                  "open_ipo_to_detail",
+                  "search_to_fundamentals",
+                  "watchlist_create_to_items",
+                  "watchlist_to_ltp"
+                ],
+                "count": 6,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-market-data",
+                "profile": "premium",
+                "environment": "dev",
+                "payload_set_version": 3,
+                "workflow_sync": {
+                  "upserted": [
+                    "dg_am-market-data_premium_open_ipo_to_detail",
+                    "dg_am-market-data_premium_index_quote_cluster",
+                    "dg_am-market-data_premium_search_to_fundamentals",
+                    "dg_am-market-data_premium_watchlist_to_ltp",
+                    "dg_am-market-data_premium_mf_detail_to_history",
+                    "dg_am-market-data_premium_watchlist_create_to_items"
+                  ],
+                  "flow_ids": [
+                    "index_quote_cluster",
+                    "mf_detail_to_history",
+                    "open_ipo_to_detail",
+                    "search_to_fundamentals",
+                    "watchlist_create_to_items",
+                    "watchlist_to_ltp"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "out": {
+          "ok": true,
+          "service": "am-market-data",
+          "format": "am-specs-dataset",
+          "label": "data-gen-premium",
+          "payload_set_version": 3,
+          "imported": 123,
+          "skipped": 0,
+          "warnings": [],
+          "env": {
+            "token": "",
+            "Authorization": "Bearer {{token}}",
+            "symbol": "RELIANCE",
+            "symbols": "RELIANCE,TCS",
+            "query": "reliance",
+            "exchange": "NSE",
+            "indexSymbol": "NIFTY",
+            "isIndexSymbol": "false",
+            "timeFrame": "1D",
+            "schemeCode": "120503",
+            "ipoId": "1",
+            "watchlistId": "1",
+            "userId": "1",
+            "user_id": "1",
+            "portfolioId": "1",
+            "basketId": "1",
+            "draftId": "1",
+            "interval": "1d",
+            "type": "equity",
+            "provider": "{{provider}}",
+            "jobId": "{{jobId}}",
+            "jobName": "{{jobName}}",
+            "openDate": "{{openDate}}",
+            "date": "{{date}}",
+            "id": "{{id}}",
+            "endpointId": "{{endpointId}}"
+          },
+          "formats_available": [
+            "am-specs-dataset",
+            "postman"
+          ],
+          "bundle_preview": {
+            "item_count": 123,
+            "env_keys": [
+              "Authorization",
+              "basketId",
+              "date",
+              "draftId",
+              "endpointId",
+              "exchange",
+              "id",
+              "indexSymbol",
+              "interval",
+              "ipoId",
+              "isIndexSymbol",
+              "jobId",
+              "jobName",
+              "openDate",
+              "portfolioId",
+              "provider",
+              "query",
+              "schemeCode",
+              "symbol",
+              "symbols",
+              "timeFrame",
+              "token",
+              "type",
+              "userId",
+              "user_id",
+              "watchlistId"
+            ]
+          },
+          "profile": "premium",
+          "suite": "premium",
+          "pack_dir": null,
+          "workflow_sync": {
+            "ok": true,
+            "service": "am-market-data",
+            "profile": "premium",
+            "group": "data_gen",
+            "upserted": [
+              "dg_am-market-data_premium_open_ipo_to_detail",
+              "dg_am-market-data_premium_index_quote_cluster",
+              "dg_am-market-data_premium_search_to_fundamentals",
+              "dg_am-market-data_premium_watchlist_to_ltp",
+              "dg_am-market-data_premium_mf_detail_to_history",
+              "dg_am-market-data_premium_watchlist_create_to_items"
+            ],
+            "pruned": [],
+            "flow_ids": [
+              "index_quote_cluster",
+              "mf_detail_to_history",
+              "open_ipo_to_detail",
+              "search_to_fundamentals",
+              "watchlist_create_to_items",
+              "watchlist_to_ltp"
+            ],
+            "count": 6,
+            "skipped": false
+          },
+          "handoff": {
+            "service": "am-market-data",
+            "profile": "premium",
+            "environment": "dev",
+            "payload_set_version": 3,
+            "workflow_sync": {
+              "upserted": [
+                "dg_am-market-data_premium_open_ipo_to_detail",
+                "dg_am-market-data_premium_index_quote_cluster",
+                "dg_am-market-data_premium_search_to_fundamentals",
+                "dg_am-market-data_premium_watchlist_to_ltp",
+                "dg_am-market-data_premium_mf_detail_to_history",
+                "dg_am-market-data_premium_watchlist_create_to_items"
+              ],
+              "flow_ids": [
+                "index_quote_cluster",
+                "mf_detail_to_history",
+                "open_ipo_to_detail",
+                "search_to_fundamentals",
+                "watchlist_create_to_items",
+                "watchlist_to_ltp"
+              ]
+            }
+          }
+        }
+      },
+      "verify": {
+        "payload_sets_http": 200,
+        "active_version": 3,
+        "set_count": 3,
+        "api_count": 123,
+        "openapi_api_count": 104,
+        "apis_http": 200,
+        "auth_mapping": {
+          "has_token_env": true,
+          "has_bearer_placeholder": true,
+          "env_keys": [
+            "Authorization",
+            "basketId",
+            "date",
+            "draftId",
+            "endpointId",
+            "exchange",
+            "id",
+            "indexSymbol",
+            "interval",
+            "ipoId",
+            "isIndexSymbol",
+            "jobId",
+            "jobName",
+            "openDate",
+            "portfolioId",
+            "provider",
+            "query",
+            "schemeCode",
+            "symbol",
+            "symbols"
+          ]
+        }
+      }
+    },
+    {
+      "id": "am-news",
+      "openapi": {
+        "ok": true,
+        "http": 200,
+        "out": {
+          "ok": true,
+          "service": "am-news",
+          "environment": "dev",
+          "source": "seed",
+          "path_count": 11,
+          "operation_count": 11,
+          "openapi_url": "am-specs://services/am-news/openapi",
+          "synced_at": "2026-11-09T06:57:54.707631+00:00",
+          "catalog_source": null
+        }
+      },
+      "payload_source": "synthesized-openapi",
+      "env_keys": [
+        "Authorization",
+        "basketId",
+        "draftId",
+        "exchange",
+        "indexSymbol",
+        "interval",
+        "ipoId",
+        "isIndexSymbol",
+        "portfolioId",
+        "query",
+        "raw_id",
+        "schemeCode",
+        "symbol",
+        "symbols",
+        "timeFrame",
+        "token",
+        "type",
+        "userId",
+        "user_id",
+        "watchlistId"
+      ],
+      "import": {
+        "ok": true,
+        "via": "multi-profile",
+        "profiles": {
+          "default": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-news",
+              "format": "am-specs-dataset",
+              "label": "data-gen-default",
+              "payload_set_version": 1,
+              "imported": 11,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "raw_id": "{{raw_id}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 11,
+                "env_keys": [
+                  "Authorization",
+                  "basketId",
+                  "draftId",
+                  "exchange",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "portfolioId",
+                  "query",
+                  "raw_id",
+                  "schemeCode",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "prod",
+              "suite": "default",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-news",
+                "profile": "prod",
+                "group": "data_gen",
+                "upserted": [],
+                "pruned": [],
+                "flow_ids": [],
+                "count": 0,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-news",
+                "profile": "prod",
+                "environment": "dev",
+                "payload_set_version": 1,
+                "workflow_sync": {
+                  "upserted": [],
+                  "flow_ids": []
+                }
+              }
+            }
+          },
+          "full": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-news",
+              "format": "am-specs-dataset",
+              "label": "data-gen-full",
+              "payload_set_version": 2,
+              "imported": 11,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "raw_id": "{{raw_id}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 11,
+                "env_keys": [
+                  "Authorization",
+                  "basketId",
+                  "draftId",
+                  "exchange",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "portfolioId",
+                  "query",
+                  "raw_id",
+                  "schemeCode",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "full",
+              "suite": "full",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-news",
+                "profile": "full",
+                "group": "data_gen",
+                "upserted": [],
+                "pruned": [],
+                "flow_ids": [],
+                "count": 0,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-news",
+                "profile": "full",
+                "environment": "dev",
+                "payload_set_version": 2,
+                "workflow_sync": {
+                  "upserted": [],
+                  "flow_ids": []
+                }
+              }
+            }
+          },
+          "premium": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-news",
+              "format": "am-specs-dataset",
+              "label": "data-gen-premium",
+              "payload_set_version": 3,
+              "imported": 11,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "raw_id": "{{raw_id}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 11,
+                "env_keys": [
+                  "Authorization",
+                  "basketId",
+                  "draftId",
+                  "exchange",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "portfolioId",
+                  "query",
+                  "raw_id",
+                  "schemeCode",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "premium",
+              "suite": "premium",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-news",
+                "profile": "premium",
+                "group": "data_gen",
+                "upserted": [],
+                "pruned": [],
+                "flow_ids": [],
+                "count": 0,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-news",
+                "profile": "premium",
+                "environment": "dev",
+                "payload_set_version": 3,
+                "workflow_sync": {
+                  "upserted": [],
+                  "flow_ids": []
+                }
+              }
+            }
+          }
+        },
+        "out": {
+          "ok": true,
+          "service": "am-news",
+          "format": "am-specs-dataset",
+          "label": "data-gen-premium",
+          "payload_set_version": 3,
+          "imported": 11,
+          "skipped": 0,
+          "warnings": [],
+          "env": {
+            "token": "",
+            "Authorization": "Bearer {{token}}",
+            "symbol": "RELIANCE",
+            "symbols": "RELIANCE,TCS",
+            "query": "reliance",
+            "exchange": "NSE",
+            "indexSymbol": "NIFTY",
+            "isIndexSymbol": "false",
+            "timeFrame": "1D",
+            "schemeCode": "120503",
+            "ipoId": "1",
+            "watchlistId": "1",
+            "userId": "1",
+            "user_id": "1",
+            "portfolioId": "1",
+            "basketId": "1",
+            "draftId": "1",
+            "interval": "1d",
+            "type": "equity",
+            "raw_id": "{{raw_id}}"
+          },
+          "formats_available": [
+            "am-specs-dataset",
+            "postman"
+          ],
+          "bundle_preview": {
+            "item_count": 11,
+            "env_keys": [
+              "Authorization",
+              "basketId",
+              "draftId",
+              "exchange",
+              "indexSymbol",
+              "interval",
+              "ipoId",
+              "isIndexSymbol",
+              "portfolioId",
+              "query",
+              "raw_id",
+              "schemeCode",
+              "symbol",
+              "symbols",
+              "timeFrame",
+              "token",
+              "type",
+              "userId",
+              "user_id",
+              "watchlistId"
+            ]
+          },
+          "profile": "premium",
+          "suite": "premium",
+          "pack_dir": null,
+          "workflow_sync": {
+            "ok": true,
+            "service": "am-news",
+            "profile": "premium",
+            "group": "data_gen",
+            "upserted": [],
+            "pruned": [],
+            "flow_ids": [],
+            "count": 0,
+            "skipped": false
+          },
+          "handoff": {
+            "service": "am-news",
+            "profile": "premium",
+            "environment": "dev",
+            "payload_set_version": 3,
+            "workflow_sync": {
+              "upserted": [],
+              "flow_ids": []
+            }
+          }
+        }
+      },
+      "verify": {
+        "payload_sets_http": 200,
+        "active_version": 3,
+        "set_count": 3,
+        "api_count": 11,
+        "openapi_api_count": 11,
+        "apis_http": 200,
+        "auth_mapping": {
+          "has_token_env": true,
+          "has_bearer_placeholder": true,
+          "env_keys": [
+            "Authorization",
+            "basketId",
+            "draftId",
+            "exchange",
+            "indexSymbol",
+            "interval",
+            "ipoId",
+            "isIndexSymbol",
+            "portfolioId",
+            "query",
+            "raw_id",
+            "schemeCode",
+            "symbol",
+            "symbols",
+            "timeFrame",
+            "token",
+            "type",
+            "userId",
+            "user_id",
+            "watchlistId"
+          ]
+        }
+      }
+    },
+    {
+      "id": "am-portfolio",
+      "openapi": {
+        "ok": true,
+        "http": 200,
+        "out": {
+          "ok": true,
+          "service": "am-portfolio",
+          "environment": "dev",
+          "source": "seed",
+          "path_count": 48,
+          "operation_count": 53,
+          "openapi_url": "am-specs://services/am-portfolio/openapi",
+          "synced_at": "2026-11-09T06:58:00.389370+00:00",
+          "catalog_source": null
+        }
+      },
+      "payload_source": "am-specs-dataset+openapi",
+      "env_keys": [
+        "Authorization",
+        "assetClass",
+        "basketId",
+        "draftId",
+        "exchange",
+        "indexSymbol",
+        "interval",
+        "ipoId",
+        "isIndexSymbol",
+        "page",
+        "portfolioId",
+        "query",
+        "schemeCode",
+        "size",
+        "symbol",
+        "symbols",
+        "timeFrame",
+        "token",
+        "type",
+        "userId",
+        "user_id",
+        "watchlistId"
+      ],
+      "import": {
+        "ok": true,
+        "via": "multi-profile",
+        "profiles": {
+          "default": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-portfolio",
+              "format": "am-specs-dataset",
+              "label": "data-gen-default",
+              "payload_set_version": 1,
+              "imported": 65,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "page": "{{page}}",
+                "assetClass": "{{assetClass}}",
+                "size": "{{size}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 65,
+                "env_keys": [
+                  "Authorization",
+                  "assetClass",
+                  "basketId",
+                  "draftId",
+                  "exchange",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "page",
+                  "portfolioId",
+                  "query",
+                  "schemeCode",
+                  "size",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "prod",
+              "suite": "default",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-portfolio",
+                "profile": "prod",
+                "group": "data_gen",
+                "upserted": [],
+                "pruned": [],
+                "flow_ids": [],
+                "count": 0,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-portfolio",
+                "profile": "prod",
+                "environment": "dev",
+                "payload_set_version": 1,
+                "workflow_sync": {
+                  "upserted": [],
+                  "flow_ids": []
+                }
+              }
+            }
+          },
+          "full": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-portfolio",
+              "format": "am-specs-dataset",
+              "label": "data-gen-full",
+              "payload_set_version": 2,
+              "imported": 65,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "page": "{{page}}",
+                "assetClass": "{{assetClass}}",
+                "size": "{{size}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 65,
+                "env_keys": [
+                  "Authorization",
+                  "assetClass",
+                  "basketId",
+                  "draftId",
+                  "exchange",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "page",
+                  "portfolioId",
+                  "query",
+                  "schemeCode",
+                  "size",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "full",
+              "suite": "full",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-portfolio",
+                "profile": "full",
+                "group": "data_gen",
+                "upserted": [],
+                "pruned": [],
+                "flow_ids": [],
+                "count": 0,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-portfolio",
+                "profile": "full",
+                "environment": "dev",
+                "payload_set_version": 2,
+                "workflow_sync": {
+                  "upserted": [],
+                  "flow_ids": []
+                }
+              }
+            }
+          },
+          "premium": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-portfolio",
+              "format": "am-specs-dataset",
+              "label": "data-gen-premium",
+              "payload_set_version": 3,
+              "imported": 65,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "page": "{{page}}",
+                "assetClass": "{{assetClass}}",
+                "size": "{{size}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 65,
+                "env_keys": [
+                  "Authorization",
+                  "assetClass",
+                  "basketId",
+                  "draftId",
+                  "exchange",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "page",
+                  "portfolioId",
+                  "query",
+                  "schemeCode",
+                  "size",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "premium",
+              "suite": "premium",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-portfolio",
+                "profile": "premium",
+                "group": "data_gen",
+                "upserted": [],
+                "pruned": [],
+                "flow_ids": [],
+                "count": 0,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-portfolio",
+                "profile": "premium",
+                "environment": "dev",
+                "payload_set_version": 3,
+                "workflow_sync": {
+                  "upserted": [],
+                  "flow_ids": []
+                }
+              }
+            }
+          }
+        },
+        "out": {
+          "ok": true,
+          "service": "am-portfolio",
+          "format": "am-specs-dataset",
+          "label": "data-gen-premium",
+          "payload_set_version": 3,
+          "imported": 65,
+          "skipped": 0,
+          "warnings": [],
+          "env": {
+            "token": "",
+            "Authorization": "Bearer {{token}}",
+            "symbol": "RELIANCE",
+            "symbols": "RELIANCE,TCS",
+            "query": "reliance",
+            "exchange": "NSE",
+            "indexSymbol": "NIFTY",
+            "isIndexSymbol": "false",
+            "timeFrame": "1D",
+            "schemeCode": "120503",
+            "ipoId": "1",
+            "watchlistId": "1",
+            "userId": "1",
+            "user_id": "1",
+            "portfolioId": "1",
+            "basketId": "1",
+            "draftId": "1",
+            "interval": "1d",
+            "type": "equity",
+            "page": "{{page}}",
+            "assetClass": "{{assetClass}}",
+            "size": "{{size}}"
+          },
+          "formats_available": [
+            "am-specs-dataset",
+            "postman"
+          ],
+          "bundle_preview": {
+            "item_count": 65,
+            "env_keys": [
+              "Authorization",
+              "assetClass",
+              "basketId",
+              "draftId",
+              "exchange",
+              "indexSymbol",
+              "interval",
+              "ipoId",
+              "isIndexSymbol",
+              "page",
+              "portfolioId",
+              "query",
+              "schemeCode",
+              "size",
+              "symbol",
+              "symbols",
+              "timeFrame",
+              "token",
+              "type",
+              "userId",
+              "user_id",
+              "watchlistId"
+            ]
+          },
+          "profile": "premium",
+          "suite": "premium",
+          "pack_dir": null,
+          "workflow_sync": {
+            "ok": true,
+            "service": "am-portfolio",
+            "profile": "premium",
+            "group": "data_gen",
+            "upserted": [],
+            "pruned": [],
+            "flow_ids": [],
+            "count": 0,
+            "skipped": false
+          },
+          "handoff": {
+            "service": "am-portfolio",
+            "profile": "premium",
+            "environment": "dev",
+            "payload_set_version": 3,
+            "workflow_sync": {
+              "upserted": [],
+              "flow_ids": []
+            }
+          }
+        }
+      },
+      "verify": {
+        "payload_sets_http": 200,
+        "active_version": 3,
+        "set_count": 3,
+        "api_count": 65,
+        "openapi_api_count": 53,
+        "apis_http": 200,
+        "auth_mapping": {
+          "has_token_env": true,
+          "has_bearer_placeholder": true,
+          "env_keys": [
+            "Authorization",
+            "assetClass",
+            "basketId",
+            "draftId",
+            "exchange",
+            "indexSymbol",
+            "interval",
+            "ipoId",
+            "isIndexSymbol",
+            "page",
+            "portfolioId",
+            "query",
+            "schemeCode",
+            "size",
+            "symbol",
+            "symbols",
+            "timeFrame",
+            "token",
+            "type",
+            "userId"
+          ]
+        }
+      }
+    },
+    {
+      "id": "am-analysis",
+      "openapi": {
+        "ok": true,
+        "http": 200,
+        "out": {
+          "ok": true,
+          "service": "am-analysis",
+          "environment": "dev",
+          "source": "seed",
+          "path_count": 4,
+          "operation_count": 4,
+          "openapi_url": "am-specs://services/am-analysis/openapi",
+          "synced_at": "2026-11-09T06:58:06.851433+00:00",
+          "catalog_source": null
+        }
+      },
+      "payload_source": "synthesized-openapi",
+      "env_keys": [
+        "Authorization",
+        "basketId",
+        "draftId",
+        "exchange",
+        "groupBy",
+        "id",
+        "indexSymbol",
+        "interval",
+        "ipoId",
+        "isIndexSymbol",
+        "portfolioId",
+        "query",
+        "schemeCode",
+        "symbol",
+        "symbols",
+        "timeFrame",
+        "token",
+        "type",
+        "userId",
+        "user_id",
+        "watchlistId"
+      ],
+      "import": {
+        "ok": true,
+        "via": "multi-profile",
+        "profiles": {
+          "default": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-analysis",
+              "format": "am-specs-dataset",
+              "label": "data-gen-default",
+              "payload_set_version": 1,
+              "imported": 4,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "groupBy": "{{groupBy}}",
+                "id": "{{id}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 4,
+                "env_keys": [
+                  "Authorization",
+                  "basketId",
+                  "draftId",
+                  "exchange",
+                  "groupBy",
+                  "id",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "portfolioId",
+                  "query",
+                  "schemeCode",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "prod",
+              "suite": "default",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-analysis",
+                "profile": "prod",
+                "group": "data_gen",
+                "upserted": [],
+                "pruned": [],
+                "flow_ids": [],
+                "count": 0,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-analysis",
+                "profile": "prod",
+                "environment": "dev",
+                "payload_set_version": 1,
+                "workflow_sync": {
+                  "upserted": [],
+                  "flow_ids": []
+                }
+              }
+            }
+          },
+          "full": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-analysis",
+              "format": "am-specs-dataset",
+              "label": "data-gen-full",
+              "payload_set_version": 2,
+              "imported": 4,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "groupBy": "{{groupBy}}",
+                "id": "{{id}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 4,
+                "env_keys": [
+                  "Authorization",
+                  "basketId",
+                  "draftId",
+                  "exchange",
+                  "groupBy",
+                  "id",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "portfolioId",
+                  "query",
+                  "schemeCode",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "full",
+              "suite": "full",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-analysis",
+                "profile": "full",
+                "group": "data_gen",
+                "upserted": [],
+                "pruned": [],
+                "flow_ids": [],
+                "count": 0,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-analysis",
+                "profile": "full",
+                "environment": "dev",
+                "payload_set_version": 2,
+                "workflow_sync": {
+                  "upserted": [],
+                  "flow_ids": []
+                }
+              }
+            }
+          },
+          "premium": {
+            "ok": true,
+            "via": "data-gen/import",
+            "http": 200,
+            "out": {
+              "ok": true,
+              "service": "am-analysis",
+              "format": "am-specs-dataset",
+              "label": "data-gen-premium",
+              "payload_set_version": 3,
+              "imported": 4,
+              "skipped": 0,
+              "warnings": [],
+              "env": {
+                "token": "",
+                "Authorization": "Bearer {{token}}",
+                "symbol": "RELIANCE",
+                "symbols": "RELIANCE,TCS",
+                "query": "reliance",
+                "exchange": "NSE",
+                "indexSymbol": "NIFTY",
+                "isIndexSymbol": "false",
+                "timeFrame": "1D",
+                "schemeCode": "120503",
+                "ipoId": "1",
+                "watchlistId": "1",
+                "userId": "1",
+                "user_id": "1",
+                "portfolioId": "1",
+                "basketId": "1",
+                "draftId": "1",
+                "interval": "1d",
+                "type": "equity",
+                "groupBy": "{{groupBy}}",
+                "id": "{{id}}"
+              },
+              "formats_available": [
+                "am-specs-dataset",
+                "postman"
+              ],
+              "bundle_preview": {
+                "item_count": 4,
+                "env_keys": [
+                  "Authorization",
+                  "basketId",
+                  "draftId",
+                  "exchange",
+                  "groupBy",
+                  "id",
+                  "indexSymbol",
+                  "interval",
+                  "ipoId",
+                  "isIndexSymbol",
+                  "portfolioId",
+                  "query",
+                  "schemeCode",
+                  "symbol",
+                  "symbols",
+                  "timeFrame",
+                  "token",
+                  "type",
+                  "userId",
+                  "user_id",
+                  "watchlistId"
+                ]
+              },
+              "profile": "premium",
+              "suite": "premium",
+              "pack_dir": null,
+              "workflow_sync": {
+                "ok": true,
+                "service": "am-analysis",
+                "profile": "premium",
+                "group": "data_gen",
+                "upserted": [],
+                "pruned": [],
+                "flow_ids": [],
+                "count": 0,
+                "skipped": false
+              },
+              "handoff": {
+                "service": "am-analysis",
+                "profile": "premium",
+                "environment": "dev",
+                "payload_set_version": 3,
+                "workflow_sync": {
+                  "upserted": [],
+                  "flow_ids": []
+                }
+              }
+            }
+          }
+        },
+        "out": {
+          "ok": true,
+          "service": "am-analysis",
+          "format": "am-specs-dataset",
+          "label": "data-gen-premium",
+          "payload_set_version": 3,
+          "imported": 4,
+          "skipped": 0,
+          "warnings": [],
+          "env": {
+            "token": "",
+            "Authorization": "Bearer {{token}}",
+            "symbol": "RELIANCE",
+            "symbols": "RELIANCE,TCS",
+            "query": "reliance",
+            "exchange": "NSE",
+            "indexSymbol": "NIFTY",
+            "isIndexSymbol": "false",
+            "timeFrame": "1D",
+            "schemeCode": "120503",
+            "ipoId": "1",
+            "watchlistId": "1",
+            "userId": "1",
+            "user_id": "1",
+            "portfolioId": "1",
+            "basketId": "1",
+            "draftId": "1",
+            "interval": "1d",
+            "type": "equity",
+            "groupBy": "{{groupBy}}",
+            "id": "{{id}}"
+          },
+          "formats_available": [
+            "am-specs-dataset",
+            "postman"
+          ],
+          "bundle_preview": {
+            "item_count": 4,
+            "env_keys": [
+              "Authorization",
+              "basketId",
+              "draftId",
+              "exchange",
+              "groupBy",
+              "id",
+              "indexSymbol",
+              "interval",
+              "ipoId",
+              "isIndexSymbol",
+              "portfolioId",
+              "query",
+              "schemeCode",
+              "symbol",
+              "symbols",
+              "timeFrame",
+              "token",
+              "type",
+              "userId",
+              "user_id",
+              "watchlistId"
+            ]
+          },
+          "profile": "premium",
+          "suite": "premium",
+          "pack_dir": null,
+          "workflow_sync": {
+            "ok": true,
+            "service": "am-analysis",
+            "profile": "premium",
+            "group": "data_gen",
+            "upserted": [],
+            "pruned": [],
+            "flow_ids": [],
+            "count": 0,
+            "skipped": false
+          },
+          "handoff": {
+            "service": "am-analysis",
+            "profile": "premium",
+            "environment": "dev",
+            "payload_set_version": 3,
+            "workflow_sync": {
+              "upserted": [],
+              "flow_ids": []
+            }
+          }
+        }
+      },
+      "verify": {
+        "payload_sets_http": 200,
+        "active_version": 3,
+        "set_count": 3,
+        "api_count": 4,
+        "openapi_api_count": 4,
+        "apis_http": 200,
+        "auth_mapping": {
+          "has_token_env": true,
+          "has_bearer_placeholder": true,
+          "env_keys": [
+            "Authorization",
+            "basketId",
+            "draftId",
+            "exchange",
+            "groupBy",
+            "id",
+            "indexSymbol",
+            "interval",
+            "ipoId",
+            "isIndexSymbol",
+            "portfolioId",
+            "query",
+            "schemeCode",
+            "symbol",
+            "symbols",
+            "timeFrame",
+            "token",
+            "type",
+            "userId",
+            "user_id"
+          ]
+        }
+      }
+    }
+  ],
+  "credentials": {
+    "ok": false,
+    "error": "no SPT_AUTH_USERNAME/PASSWORD in env or ~/.asrax/credentials.env; Contabo dig Contabo dig Vault injector may be missing keys",
+    "credentials_http": 200
+  },
+  "flows": {
+    "ok": true,
+    "count": 18,
+    "flows": [
+      {
+        "id": "FLOW_MARKET_WATCHLIST_TO_LTP",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_MARKET_INDEX_QUOTE_CLUSTER",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_MARKET_SEARCH_TO_FUNDAMENTALS",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_MARKET_OPEN_IPO_TO_DETAIL",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_MARKET_MF_DETAIL_TO_HISTORY",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_MARKET_WATCHLIST_CREATE_TO_ITEMS",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_NEWS_HEALTH_TO_AFFAIRS",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_NEWS_HOLDINGS",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_PARSER_LIST_JOBS",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_PORTFOLIO_LIST_TO_HOLDINGS",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_PORTFOLIO_BASKET_CATALOG",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_ANALYSIS_ALLOCATION_TO_MOVERS",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_TRADE_REPLAY_DATE_RANGE",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_OMS_HEALTH_TO_WALLETS",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_OMS_WALLET_TO_POSITIONS",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_SUBSCRIPTION_PLANS_TO_ME",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_XD_PARSER_TO_PORTFOLIO",
+        "http": 200,
+        "ok": true
+      },
+      {
+        "id": "FLOW_XD_MARKET_TO_PORTFOLIO_HOLDINGS",
+        "http": 200,
+        "ok": true
+      }
+    ]
+  },
+  "flows_list": {
+    "http": 200,
+    "count": 47,
+    "ids": [
+      "FLOW_IDENTITY_LOGIN",
+      "FLOW_IDENTITY_LOGIN_BAD_PASSWORD",
+      "FLOW_IDENTITY_LOGIN_MISSING_FIELDS",
+      "FLOW_SUBSCRIPTION_LOGIN",
+      "FLOW_SUBSCRIPTION",
+      "FLOW_SUBSCRIPTION_HEALTH",
+      "FLOW_SUBSCRIPTION_PLANS",
+      "FLOW_SUBSCRIPTION_ME",
+      "FLOW_SUBSCRIPTION_PLANS_PUBLIC",
+      "pack:identity",
+      "pack:subscription",
+      "dg_am-market-data_prod_open_ipo_to_detail",
+      "dg_am-market-data_prod_index_quote_cluster",
+      "dg_am-market-data_prod_search_to_fundamentals",
+      "dg_am-market-data_prod_watchlist_to_ltp",
+      "dg_am-market-data_prod_mf_detail_to_history",
+      "dg_am-market-data_prod_watchlist_create_to_items",
+      "dg_am-market-data_full_open_ipo_to_detail",
+      "dg_am-market-data_full_index_quote_cluster",
+      "dg_am-market-data_full_search_to_fundamentals",
+      "dg_am-market-data_full_watchlist_to_ltp",
+      "dg_am-market-data_full_mf_detail_to_history",
+      "dg_am-market-data_full_watchlist_create_to_items",
+      "dg_am-market-data_premium_open_ipo_to_detail",
+      "dg_am-market-data_premium_index_quote_cluster",
+      "dg_am-market-data_premium_search_to_fundamentals",
+      "dg_am-market-data_premium_watchlist_to_ltp",
+      "dg_am-market-data_premium_mf_detail_to_history",
+      "dg_am-market-data_premium_watchlist_create_to_items",
+      "FLOW_MARKET_WATCHLIST_TO_LTP",
+      "FLOW_MARKET_INDEX_QUOTE_CLUSTER",
+      "FLOW_MARKET_SEARCH_TO_FUNDAMENTALS",
+      "FLOW_MARKET_OPEN_IPO_TO_DETAIL",
+      "FLOW_MARKET_MF_DETAIL_TO_HISTORY",
+      "FLOW_MARKET_WATCHLIST_CREATE_TO_ITEMS",
+      "FLOW_NEWS_HEALTH_TO_AFFAIRS",
+      "FLOW_NEWS_HOLDINGS",
+      "FLOW_PARSER_LIST_JOBS",
+      "FLOW_PORTFOLIO_LIST_TO_HOLDINGS",
+      "FLOW_PORTFOLIO_BASKET_CATALOG"
+    ]
+  }
+}

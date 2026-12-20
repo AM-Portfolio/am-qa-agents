@@ -7,6 +7,7 @@
 **/.pytest_cache/
 **/node_modules/
 **/.git/
+am-modern-ui/
 **/data/
 **/artifacts/
 **/logs/
@@ -15,5 +16,6 @@ qa-agent/vendor/wheels/
 qa-portal-ui/.dart_tool/
 # Keep build/web for Specs Flutter portal; drop Flutter compile intermediates
 qa-portal-ui/build/**
+!qa-portal-ui/build/
 !qa-portal-ui/build/web/
 !qa-portal-ui/build/web/**

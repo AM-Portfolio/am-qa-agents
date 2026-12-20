@@ -62,21 +62,6 @@ class DataGenPipelineBody(BaseModel):
     wait_suite: bool = False
 
 
-class DataGenImportBatchBody(BaseModel):
-    """Batch feed: list of per-service×profile import items (zip_b64 preferred)."""
-
-    items: list[dict[str, Any]] = Field(default_factory=list)
-    environment: str = "dev"
-
-
-@router.post("/api/data-gen/import-batch")
-async def api_data_gen_import_batch(body: DataGenImportBatchBody) -> dict:
-    """Sequential multi pack import; continues on failure. Prefer zip_b64 per item."""
-    from specs.data_gen.batch_import import import_batch
-
-    return import_batch(body.items, default_environment=body.environment)
-
-
 @router.post("/api/data-gen/import")
 async def api_data_gen_import(body: DataGenImportBody) -> dict:
     from specs.data_gen.import_svc import import_data_gen
@@ -192,58 +177,6 @@ async def api_data_gen_gapfill(
         payload_set_version=payload_set_version,
         allow_llm=allow_llm,
     )
-
-
-@router.get("/api/data-gen/suite-preview")
-async def api_data_gen_suite_preview(
-    service: str,
-    profile: str = "working",
-    payload_set_version: int | None = None,
-) -> dict:
-    """Preview API count for a dataset profile (working/full/premium) without running."""
-    from specs.data_gen.suite import api_ids_for_suite, find_data_gen_payload_set, normalize_suite
-
-    suite = normalize_suite(profile)
-    set_row = find_data_gen_payload_set(service, profile)
-    if set_row is None and payload_set_version is None:
-        return {
-            "ok": False,
-            "service": service,
-            "dataset_profile": suite if suite != "default" else "working",
-            "error": "no_payload_set",
-            "message": "Import the dataset profile first",
-            "count": 0,
-        }
-    ver = payload_set_version
-    if ver is None and set_row:
-        ver = int(set_row.get("version") or 0)
-    sel = api_ids_for_suite(
-        service,
-        suite,
-        version=int(ver) if ver is not None else None,
-        materialize_variants=False,
-    )
-    label = suite if suite != "default" else "working"
-    if not sel.get("ok"):
-        return {
-            "ok": False,
-            "service": service,
-            "dataset_profile": label,
-            "payload_set_version": ver,
-            "error": sel.get("error") or "suite_failed",
-            "count": 0,
-            "warnings": sel.get("warnings") or [],
-        }
-    return {
-        "ok": True,
-        "service": service,
-        "dataset_profile": label,
-        "payload_set_version": ver,
-        "payload_set_label": (set_row or {}).get("label"),
-        "selected_api_ids": sel.get("selected_api_ids") or [],
-        "count": int(sel.get("count") or len(sel.get("selected_api_ids") or [])),
-        "warnings": sel.get("warnings") or [],
-    }
 
 
 @router.post("/api/data-gen/run-suite")

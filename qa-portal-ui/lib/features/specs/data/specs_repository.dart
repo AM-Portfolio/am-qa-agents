@@ -177,6 +177,20 @@ class SpecsRepository {
     return mapList(env, keys: const ['sets', 'payload_sets', 'items', 'versions']);
   }
 
+  /// Full payload-set inventory for a service (active version + set summaries).
+  Future<({int? activeVersion, List<Map<String, dynamic>> sets})>
+      catalogServicePayloadSets(String service) async {
+    final res = await _api.get('/api/payload-sets/$service');
+    final data = asMap(res.data);
+    final activeRaw = data['active_version'];
+    final active = activeRaw is int
+        ? activeRaw
+        : int.tryParse('${activeRaw ?? ''}');
+    final sets =
+        mapList(data, keys: const ['sets', 'payload_sets', 'items', 'versions']);
+    return (activeVersion: active, sets: sets);
+  }
+
   Future<Map<String, dynamic>> getPayloadSet(String service, String version) async {
     final res = await _api.get('/api/payload-sets/$service/$version');
     return asMap(res.data);

@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
 
+import '../utils/flows_display.dart';
+
 class FlowsState extends Equatable {
   const FlowsState({
     this.loading = false,
@@ -11,6 +13,8 @@ class FlowsState extends Equatable {
     this.groupFilter = '',
     this.categoryFilter = '',
     this.apiPackFilter = '',
+    this.profileFilter = '',
+    this.submoduleFilter = '',
     this.facets,
     this.catalogServices = const [],
     this.credentials = const [],
@@ -41,6 +45,10 @@ class FlowsState extends Equatable {
   final String groupFilter;
   final String categoryFilter;
   final String apiPackFilter;
+  /// '' | default | full | premium — client-side tag filter.
+  final String profileFilter;
+  /// Client-side submodule (module:*) filter.
+  final String submoduleFilter;
   final Map<String, dynamic>? facets;
   final List<String> catalogServices;
   final List<Map<String, dynamic>> credentials;
@@ -68,6 +76,18 @@ class FlowsState extends Equatable {
   bool get isDraft =>
       selectedFlowId == null && graph != null && graph!.isNotEmpty;
 
+  /// Flows after profile + submodule client filters.
+  List<Map<String, dynamic>> get visibleFlows {
+    if (profileFilter.isEmpty && submoduleFilter.isEmpty) return flows;
+    return flows
+        .where(
+          (f) =>
+              matchesProfileFilter(f, profileFilter) &&
+              matchesSubmoduleFilter(f, submoduleFilter),
+        )
+        .toList();
+  }
+
   FlowsState copyWith({
     bool? loading,
     bool? loadingMore,
@@ -78,6 +98,8 @@ class FlowsState extends Equatable {
     String? groupFilter,
     String? categoryFilter,
     String? apiPackFilter,
+    String? profileFilter,
+    String? submoduleFilter,
     Map<String, dynamic>? facets,
     List<String>? catalogServices,
     List<Map<String, dynamic>>? credentials,
@@ -115,6 +137,8 @@ class FlowsState extends Equatable {
       groupFilter: groupFilter ?? this.groupFilter,
       categoryFilter: categoryFilter ?? this.categoryFilter,
       apiPackFilter: apiPackFilter ?? this.apiPackFilter,
+      profileFilter: profileFilter ?? this.profileFilter,
+      submoduleFilter: submoduleFilter ?? this.submoduleFilter,
       facets: clearFacets ? null : (facets ?? this.facets),
       catalogServices: catalogServices ?? this.catalogServices,
       credentials: credentials ?? this.credentials,
@@ -155,6 +179,8 @@ class FlowsState extends Equatable {
         groupFilter,
         categoryFilter,
         apiPackFilter,
+        profileFilter,
+        submoduleFilter,
         facets,
         catalogServices,
         credentials,

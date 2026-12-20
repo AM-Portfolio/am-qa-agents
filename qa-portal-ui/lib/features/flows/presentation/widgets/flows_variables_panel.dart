@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../cubit/flows_cubit.dart';
 import '../cubit/flows_state.dart';
+import '../utils/flows_display.dart';
 
 class FlowsVariablesPanel extends StatefulWidget {
   const FlowsVariablesPanel({super.key, required this.state});
@@ -115,8 +116,7 @@ class _FlowsVariablesPanelState extends State<FlowsVariablesPanel> {
                           DropdownMenuItem(
                             value: int.parse('${s['version']}'),
                             child: Text(
-                              'v${s['version']}'
-                              '${active != null && '${s['version']}' == '$active' ? ' (active)' : ''}'
+                              '${payloadSetMenuLabel(s, active: active)}'
                               '${selected != null && '${s['version']}' == '$selected' && '$selected' != '$active' ? ' · cued' : ''}',
                             ),
                           ),

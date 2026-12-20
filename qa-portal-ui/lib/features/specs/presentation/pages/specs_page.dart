@@ -12,65 +12,22 @@ import '../shell/specs_shell.dart';
 export '../cubit/specs_cubit.dart';
 export '../cubit/specs_state.dart';
 
-/// Specs feature entry — OpenAPI workspace (API + tabs) or Datasets.
+/// Specs feature entry — workspace, APIs, Test / Swagger / MCP / Use cases / Data.
 class SpecsPage extends StatelessWidget {
-  const SpecsPage({super.key, this.forceNavMode});
-
-  /// When set (e.g. `/datasets` route), overrides query `mode`.
-  final SpecsNavMode? forceNavMode;
-
-  static SpecsNavMode? _parseMode(String? raw) {
-    switch ((raw ?? '').trim().toLowerCase()) {
-      case 'datasets':
-      case 'data':
-        return SpecsNavMode.datasets;
-      case 'collections':
-        return SpecsNavMode.collections;
-      default:
-        return null;
-    }
-  }
-
-  static SpecsWorkspaceTab? _parseTab(String? raw) {
-    switch ((raw ?? '').trim().toLowerCase()) {
-      case 'test':
-        return SpecsWorkspaceTab.test;
-      case 'swagger':
-        return SpecsWorkspaceTab.swagger;
-      case 'mcp':
-      case 'mcp/ai':
-      case 'ai':
-        return SpecsWorkspaceTab.mcp;
-      case 'sdk':
-        return SpecsWorkspaceTab.sdk;
-      case 'usecases':
-      case 'use-cases':
-      case 'use_cases':
-        return SpecsWorkspaceTab.usecases;
-      default:
-        return null;
-    }
-  }
+  const SpecsPage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final q = GoRouterState.of(context).uri.queryParameters;
-    final spec = q['spec'];
-    final mode = forceNavMode ?? _parseMode(q['mode']);
-    final tab = _parseTab(q['tab']);
-    final version = q['v'];
+    final qp = GoRouterState.of(context).uri.queryParameters;
+    final spec = qp['spec'];
+    final tab = qp['tab'];
     return BlocProvider(
       create: (_) => SpecsCubit(
         getIt<SpecsRepository>(),
         getIt<ExecuteRepository>(),
         getIt<Dio>(),
-      )..boot(
-          initialService: spec,
-          initialNavMode: mode,
-          initialTab: tab,
-          initialPayloadVersion: version,
-        ),
-      child: const SpecsShell(),
+      )..boot(initialService: spec),
+      child: SpecsShell(initialTab: tab),
     );
   }
 }

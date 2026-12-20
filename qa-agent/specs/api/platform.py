@@ -163,10 +163,16 @@ async def api_catalog_registrations() -> dict:
 async def api_service_apis(
     service: str,
     environment: str | None = Query(default=None, description="dev|preprod|prod — picks targets[env]"),
+    refresh: bool = Query(
+        default=False,
+        description="Force live OpenAPI re-fetch (skip synced-cache fast path)",
+    ),
 ) -> dict:
     env = environment or settings.default_environment
     # Sync OpenAPI HTTP must not block the event loop (UI fans out many /apis).
-    data = await asyncio.to_thread(load_service_apis, service, env)
+    data = await asyncio.to_thread(
+        load_service_apis, service, env, refresh=refresh
+    )
     reg = await asyncio.to_thread(load_registration, service)
     target = await asyncio.to_thread(reachable_target_for_service, service, env)
     # target_url last so registration/baked payloads cannot overwrite the reachable URL

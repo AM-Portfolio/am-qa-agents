@@ -1,46 +1,98 @@
 import 'package:am_design_system/am_design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../../core/router/app_router.dart';
 import '../../domain/try_draft.dart';
 import '../cubit/specs_cubit.dart';
-import '../datasets/specs_datasets_view.dart';
+import '../tabs/data_tab.dart';
 import '../tabs/mcp_tab.dart';
-import '../tabs/sdk_tab.dart';
 import '../tabs/swagger_tab.dart';
 import '../tabs/test_tab.dart';
 import '../tabs/usecases_tab.dart';
-import 'specs_collections_sidebar.dart';
-import 'specs_primary_rail.dart';
-import 'specs_resource_sidebar.dart';
+import 'api_rail.dart';
+import 'catalog_rail.dart';
 import 'specs_shared_filters.dart';
 
 class SpecsShell extends StatefulWidget {
-  const SpecsShell({super.key});
+  const SpecsShell({super.key, this.initialTab});
+
+  /// Optional deep-link tab: test | swagger | mcp | usecases | data
+  final String? initialTab;
 
   @override
   State<SpecsShell> createState() => _SpecsShellState();
 }
 
-class _SpecsShellState extends State<SpecsShell> {
-  bool _primaryCollapsed = false;
-  double _secondaryWidth = 300;
-  static const _secondaryMin = 220.0;
-  static const _secondaryMax = 420.0;
-  static const _secondaryDefault = 300.0;
+class _SpecsShellState extends State<SpecsShell> with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
+  String _serviceQuery = '';
+  String _apiQuery = '';
 
-  Future<void> _showDiffDialog(
-    BuildContext context,
-    List<DraftFieldChange> diff,
-  ) async {
+  static int tabIndexFromQuery(String? tab) {
+    switch ((tab ?? '').toLowerCase()) {
+      case 'test':
+        return 0;
+      case 'swagger':
+      case 'openapi':
+        return 1;
+      case 'mcp':
+      case 'ai':
+        return 2;
+      case 'usecases':
+      case 'use-cases':
+        return 3;
+      case 'data':
+        return 4;
+      default:
+        return 0;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(
+      length: 5,
+      vsync: this,
+      initialIndex: tabIndexFromQuery(widget.initialTab),
+    );
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  List<String> _filteredServices(SpecsState state) {
+    final q = _serviceQuery.trim().toLowerCase();
+    if (q.isEmpty) return state.services;
+    return state.services.where((id) {
+      final label = state.labelFor(id).toLowerCase();
+      return id.toLowerCase().contains(q) || label.contains(q);
+    }).toList();
+  }
+
+  List<(int, Map<String, dynamic>)> _filteredApis(SpecsState state) {
+    final q = _apiQuery.trim().toLowerCase();
+    final out = <(int, Map<String, dynamic>)>[];
+    for (var i = 0; i < state.apis.length; i++) {
+      final api = state.apis[i];
+      final id = SpecsCubit.apiId(api, i).toLowerCase();
+      final method = '${api['method'] ?? ''}'.toLowerCase();
+      final path = '${api['path'] ?? api['url'] ?? ''}'.toLowerCase();
+      if (q.isEmpty || id.contains(q) || method.contains(q) || path.contains(q)) {
+        out.add((i, api));
+      }
+    }
+    return out;
+  }
+
+  Future<void> _showDiffDialog(BuildContext context, List<DraftFieldChange> diff) async {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(
-          diff.isEmpty ? 'Refresh payload — no changes' : 'Refresh payload — compare',
-        ),
+        title: Text(diff.isEmpty ? 'Refresh payload ? no changes' : 'Refresh payload ? compare'),
         content: SizedBox(
           width: 720,
           child: diff.isEmpty
@@ -72,10 +124,9 @@ class _SpecsShellState extends State<SpecsShell> {
                                 ),
                                 child: SelectableText(
                                   'Before\n${c.before}',
-                                  style: Theme.of(ctx)
-                                      .textTheme
-                                      .bodySmall
-                                      ?.copyWith(fontFamily: 'monospace'),
+                                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                        fontFamily: 'monospace',
+                                      ),
                                 ),
                               ),
                             ),
@@ -92,10 +143,9 @@ class _SpecsShellState extends State<SpecsShell> {
                                 ),
                                 child: SelectableText(
                                   'After\n${c.after}',
-                                  style: Theme.of(ctx)
-                                      .textTheme
-                                      .bodySmall
-                                      ?.copyWith(fontFamily: 'monospace'),
+                                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                        fontFamily: 'monospace',
+                                      ),
                                 ),
                               ),
                             ),
@@ -120,77 +170,6 @@ class _SpecsShellState extends State<SpecsShell> {
     );
   }
 
-  Widget _secondaryPane(SpecsState state, SpecsCubit cubit) {
-    if (state.navMode == SpecsNavMode.datasets) {
-      // Datasets: filterable collection list + version hints live in body.
-      return SpecsCollectionsSidebar(state: state, cubit: cubit);
-    }
-    // Collections: if no service yet → collection picker; else APIs+MCP.
-    if (state.selectedService == null) {
-      return SpecsCollectionsSidebar(state: state, cubit: cubit);
-    }
-    return Column(
-      children: [
-        SpecsCollectionsSidebar(
-          state: state,
-          cubit: cubit,
-          showAsSwitcher: true,
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: SpecsResourceSidebar(
-            state: state,
-            cubit: cubit,
-            onSelectApi: () {
-              cubit.setWorkspaceTab(SpecsWorkspaceTab.test);
-            },
-            onSelectMcp: () {
-              cubit.setWorkspaceTab(SpecsWorkspaceTab.mcp);
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _body(SpecsState state) {
-    if (state.navMode == SpecsNavMode.datasets) {
-      return GlassCard(
-        padding: EdgeInsets.zero,
-        child: SpecsDatasetsView(state: state),
-      );
-    }
-    return GlassCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: [
-          SpecsSharedFilters(
-            state: state,
-            cubit: context.read<SpecsCubit>(),
-            onOpenDatasets: () => context.go(AppRoutes.datasets),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            // Build only the active surface so Swagger iframe / MCP stay cold.
-            child: switch (state.workspaceTab) {
-              SpecsWorkspaceTab.test => const SpecsTestTab(),
-              SpecsWorkspaceTab.swagger => SpecsSwaggerTab(
-                  onUseInTest: () {
-                    context.read<SpecsCubit>().setWorkspaceTab(
-                          SpecsWorkspaceTab.test,
-                        );
-                  },
-                ),
-              SpecsWorkspaceTab.mcp => SpecsMcpTab(state: state),
-              SpecsWorkspaceTab.sdk => SpecsSdkTab(state: state),
-              SpecsWorkspaceTab.usecases => SpecsUseCasesTab(state: state),
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return MultiBlocListener(
@@ -200,18 +179,14 @@ class _SpecsShellState extends State<SpecsShell> {
           listener: (context, state) {
             final msg = state.message;
             if (msg == null) return;
-            if (msg.startsWith('Running ') || msg.startsWith('MCP run:')) {
-              return;
-            }
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text(msg)));
+            // MCP run progress/summary lives in the Report panel — no toast spam.
+            if (msg.startsWith('Running ') || msg.startsWith('MCP run:')) return;
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
           },
         ),
         BlocListener<SpecsCubit, SpecsState>(
           listenWhen: (p, n) =>
-              p.message != n.message &&
-              n.message != null &&
-              n.message!.startsWith('Refresh:'),
+              p.message != n.message && n.message != null && n.message!.startsWith('Refresh:'),
           listener: (context, state) {
             _showDiffDialog(context, state.lastPayloadDiff);
           },
@@ -233,6 +208,7 @@ class _SpecsShellState extends State<SpecsShell> {
           padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
           child: BlocBuilder<SpecsCubit, SpecsState>(
             builder: (context, state) {
+              // Only block the whole page on the very first catalog fetch.
               if (state.loading &&
                   state.services.isEmpty &&
                   state.health == null &&
@@ -240,8 +216,11 @@ class _SpecsShellState extends State<SpecsShell> {
                 return const Center(child: CircularProgressIndicator());
               }
               final cubit = context.read<SpecsCubit>();
+              final services = _filteredServices(state);
+              final apis = _filteredApis(state);
               return Column(
                 children: [
+                  // Sticky banner only for hard errors — MCP run status is in Report.
                   if (state.error != null && state.error!.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -283,11 +262,9 @@ class _SpecsShellState extends State<SpecsShell> {
                   Row(
                     children: [
                       Text(
-                        state.navMode == SpecsNavMode.datasets
-                            ? 'Datasets'
-                            : (state.selectedService == null
-                                ? 'API'
-                                : state.labelFor(state.selectedService!)),
+                        state.selectedService == null
+                            ? 'OpenAPI'
+                            : state.labelFor(state.selectedService!),
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
@@ -299,17 +276,13 @@ class _SpecsShellState extends State<SpecsShell> {
                             '${state.environment} · ${state.targetUrl}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                   fontFamily: 'monospace',
                                   color: AppColors.textSecondaryDark,
                                 ),
                           ),
                         ),
-                      if (state.selectedService != null &&
-                          state.navMode == SpecsNavMode.collections) ...[
+                      if (state.selectedService != null) ...[
                         const SizedBox(width: 8),
                         Chip(
                           visualDensity: VisualDensity.compact,
@@ -325,10 +298,7 @@ class _SpecsShellState extends State<SpecsShell> {
                         ),
                       ],
                       const Spacer(),
-                      if (state.apisLoading ||
-                          state.openapiLoading ||
-                          state.mcpLoading ||
-                          state.payloadListLoading)
+                      if (state.loading)
                         const Padding(
                           padding: EdgeInsets.only(left: 8),
                           child: SizedBox(
@@ -343,43 +313,64 @@ class _SpecsShellState extends State<SpecsShell> {
                   Expanded(
                     child: Row(
                       children: [
-                        if (state.navMode != SpecsNavMode.datasets) ...[
-                          SpecsPrimaryRail(
+                        SizedBox(
+                          width: 200,
+                          child: SpecsCatalogRail(
                             state: state,
                             cubit: cubit,
-                            collapsed: _primaryCollapsed,
-                            onToggleCollapse: () => setState(
-                              () => _primaryCollapsed = !_primaryCollapsed,
-                            ),
+                            services: services,
+                            onFilterChanged: (v) => setState(() => _serviceQuery = v),
                           ),
-                          const SizedBox(width: 6),
-                        ],
+                        ),
+                        const SizedBox(width: 8),
                         SizedBox(
-                          width: _secondaryWidth,
-                          child: _secondaryPane(state, cubit),
+                          width: 270,
+                          child: SpecsApiRail(
+                            state: state,
+                            cubit: cubit,
+                            apis: apis,
+                            onFilterChanged: (v) => setState(() => _apiQuery = v),
+                          ),
                         ),
-                        MouseRegion(
-                          cursor: SystemMouseCursors.resizeColumn,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.translucent,
-                            onHorizontalDragUpdate: (d) {
-                              setState(() {
-                                _secondaryWidth = (_secondaryWidth + d.delta.dx)
-                                    .clamp(_secondaryMin, _secondaryMax);
-                              });
-                            },
-                            onDoubleTap: () => setState(
-                              () => _secondaryWidth = _secondaryDefault,
-                            ),
-                            child: const SizedBox(
-                              width: 6,
-                              child: Center(
-                                child: VerticalDivider(width: 1),
-                              ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: GlassCard(
+                            padding: EdgeInsets.zero,
+                            child: Column(
+                              children: [
+                                SpecsSharedFilters(state: state, cubit: cubit),
+                                const Divider(height: 1),
+                                TabBar(
+                                  controller: _tabs,
+                                  tabs: const [
+                                    Tab(text: 'Test'),
+                                    Tab(text: 'Swagger'),
+                                    Tab(text: 'MCP / AI'),
+                                    Tab(text: 'Use cases'),
+                                    Tab(text: 'Data'),
+                                  ],
+                                ),
+                                Expanded(
+                                  child: TabBarView(
+                                    controller: _tabs,
+                                    children: [
+                                      const SpecsTestTab(),
+                                      SpecsSwaggerTab(
+                                        onUseInTest: () {
+                                          _tabs.index = 0;
+                                          setState(() {});
+                                        },
+                                      ),
+                                      SpecsMcpTab(state: state),
+                                      SpecsUseCasesTab(state: state),
+                                      SpecsDataTab(state: state),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        Expanded(child: _body(state)),
                       ],
                     ),
                   ),
@@ -391,4 +382,6 @@ class _SpecsShellState extends State<SpecsShell> {
       ),
     );
   }
+
 }
+

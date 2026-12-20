@@ -66,6 +66,22 @@ def import_data_gen(
             "profile": disk,
         }
 
+    env_final: dict[str, str] = {}
+    for src in (resolved.get("env"), out.get("env")):
+        if isinstance(src, dict):
+            for k, v in src.items():
+                if str(k).startswith("_"):
+                    continue
+                env_final[str(k)] = "" if v is None else str(v)
+    # Persist env on the payload set so dig runner can seed without am-specs disk.
+    if env_final and out.get("payload_set_version") is not None:
+        try:
+            from specs.payloads.payload_store import patch_payload_set
+
+            patch_payload_set(service, int(out["payload_set_version"]), env=env_final)
+        except Exception:  # noqa: BLE001
+            pass
+
     workflow_sync: dict[str, Any] = {"upserted": [], "pruned": [], "skipped": True}
     examples: list[dict[str, Any]] = []
     pack_dir = resolved.get("pack_dir")
@@ -96,6 +112,8 @@ def import_data_gen(
             examples=examples,
             payload_set_version=int(out.get("payload_set_version") or 0),
             prune=True,
+            environment=environment,
+            variables=env_final,
         )
         workflow_sync["skipped"] = False
 

@@ -1,0 +1,91 @@
+# Local Kind am-agents-local — portal UI for dig/dev URL fallback.
+# Apply: kubectl --kubeconfig ~/.asrax/kubeconfig.agents.local -n am-agents-local apply -f qa-portal-ui/k8s/local.yaml
+# Serves https://qa-dev.asrax.in/qa/ui/ (priority over backend /qa).
+apiVersion: v1
+kind: Service
+metadata:
+  name: am-qa-portal-ui-local
+  namespace: am-agents-local
+  labels:
+    app.kubernetes.io/name: am-qa-portal-ui
+    app.kubernetes.io/instance: am-qa-portal-ui-local
+spec:
+  selector:
+    app.kubernetes.io/instance: am-qa-portal-ui-local
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: am-qa-portal-ui-local
+  namespace: am-agents-local
+  labels:
+    app.kubernetes.io/name: am-qa-portal-ui
+    app.kubernetes.io/instance: am-qa-portal-ui-local
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: am-qa-portal-ui-local
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: am-qa-portal-ui
+        app.kubernetes.io/instance: am-qa-portal-ui-local
+    spec:
+      containers:
+        - name: portal
+          image: ghcr.io/am-portfolio/am-qa-agents/am-qa-portal-ui:local-b17c473-1794174494
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: am-qa-portal-ui-local
+  namespace: am-agents-local
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    # Higher than backend /qa so /qa/ui hits portal.
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      # portal path
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - qa-dev.asrax.in
+      secretName: qa-dev-asrax-in-tls
+  rules:
+    - host: qa-dev.asrax.in
+      http:
+        paths:
+          - path: /qa/ui
+            pathType: Prefix
+            backend:
+              service:
+                name: am-qa-portal-ui-local
+                port:
+                  number: 80
