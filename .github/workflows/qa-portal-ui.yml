@@ -84,7 +84,7 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          password: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Build and push Docker image
         if: github.event_name != 'pull_request'
@@ -101,7 +101,7 @@ jobs:
       - name: Pin image tag in am-gitops (dev/preprod/prod)
         if: github.event_name != 'pull_request' && (github.ref_name == 'main' || (github.event.inputs.deploy_env != '' && github.event.inputs.deploy_env != 'none'))
         env:
-          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GITHUB_TOKEN }}
           TARGET_ENV: ${{ github.event.inputs.deploy_env != '' && github.event.inputs.deploy_env != 'none' && github.event.inputs.deploy_env || 'dev' }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
