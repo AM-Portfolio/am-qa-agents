@@ -56,6 +56,15 @@ jobs:
         run: |
           for pkg in am-modern-ui/am_common am-modern-ui/am_design_system am-modern-ui/am_auth_ui; do
             if [ -f "${pkg}/pubspec.yaml" ] && grep -q "build_runner" "${pkg}/pubspec.yaml"; then
+              if [ "${pkg}" = "am-modern-ui/am_auth_ui" ]; then
+                if grep -R -E '@freezed|part .*freezed\.dart' "${pkg}/lib"; then
+                  echo "am_auth_ui uses Freezed; keep the dependency and resolve its version constraints."
+                  exit 1
+                fi
+                # am_auth_ui has no Freezed models. Its unused dev dependency
+                # conflicts with riverpod_annotation during analyzer resolution.
+                sed -i '/^[[:space:]]*freezed:[[:space:]]/d' "${pkg}/pubspec.yaml"
+              fi
               (cd "${pkg}" && flutter pub get && dart run build_runner build --delete-conflicting-outputs)
             fi
           done
