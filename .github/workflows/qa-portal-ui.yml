@@ -56,6 +56,15 @@ jobs:
         run: |
           for pkg in am-modern-ui/am_common am-modern-ui/am_design_system am-modern-ui/am_auth_ui; do
             if [ -f "${pkg}/pubspec.yaml" ] && grep -q "build_runner" "${pkg}/pubspec.yaml"; then
+              if [ "${pkg}" = "am-modern-ui/am_auth_ui" ]; then
+                if grep -R -E '@freezed|part .*freezed\.dart' "${pkg}/lib"; then
+                  echo "am_auth_ui uses Freezed; keep the dependency and resolve its version constraints."
+                  exit 1
+                fi
+                # am_auth_ui has no Freezed models. Its unused dev dependency
+                # conflicts with riverpod_annotation during analyzer resolution.
+                sed -i '/^[[:space:]]*freezed:[[:space:]]/d' "${pkg}/pubspec.yaml"
+              fi
               (cd "${pkg}" && flutter pub get && dart run build_runner build --delete-conflicting-outputs)
             fi
           done
@@ -63,6 +72,7 @@ jobs:
       - name: Flutter pub get & build web
         working-directory: am-qa-agents/qa-portal-ui
         run: |
+          sed -i "s/__QA_PORTAL_BUILD_ID__/${GITHUB_SHA}/g" web/index.html web/flutter_bootstrap.js
           flutter pub get
           flutter build web --release \
             --base-href=/qa/ui/ \
@@ -75,7 +85,7 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          password: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Build and push Docker image
         if: github.event_name != 'pull_request'
@@ -92,7 +102,7 @@ jobs:
       - name: Pin image tag in am-gitops (dev/preprod/prod)
         if: github.event_name != 'pull_request' && (github.ref_name == 'main' || (github.event.inputs.deploy_env != '' && github.event.inputs.deploy_env != 'none'))
         env:
-          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GITHUB_TOKEN }}
           TARGET_ENV: ${{ github.event.inputs.deploy_env != '' && github.event.inputs.deploy_env != 'none' && github.event.inputs.deploy_env || 'dev' }}
           IMAGE_TAG: ${{ github.sha }}
         run: |

@@ -6,7 +6,7 @@ Updated: 2026-11-30
 
 The dev QA portal must use this login flow:
 
-1. A user opens the QA portal at `https://am-dev.asrax.in/qa/ui/`.
+1. A user opens the QA portal at `https://qa-dev.asrax.in/qa/ui/`. The `am-dev.asrax.in` host serves the QA API under `/qa`; it does not serve the portal UI.
 2. The user selects **Sign In with AM Central**.
 3. The user signs in through the AM Apps dev login.
 4. AM Apps sends a short-lived handoff back to the QA portal.

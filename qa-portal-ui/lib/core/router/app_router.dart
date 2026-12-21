@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../auth/auth_service.dart';
 import '../../features/auth/presentation/pages/callback_page.dart';
 import '../../features/auth/presentation/pages/portal_login_page.dart';
+import '../../features/dashboard/presentation/pages/dashboard_page.dart';
 import '../../features/datasets/presentation/pages/datasets_page.dart';
 import '../../features/flows/presentation/pages/flows_page.dart';
 import '../../features/profiles/presentation/pages/profiles_page.dart';
@@ -16,6 +17,7 @@ import '../../features/specs/presentation/pages/specs_page.dart';
 import '../../features/ui_flows/presentation/pages/ui_flows_page.dart';
 
 abstract final class AppRoutes {
+  static const dashboard = '/dashboard';
   static const services = '/services';
   static const login = '/login';
   static const runs = '/runs';
@@ -139,6 +141,12 @@ GoRouter createPortalRouter() {
             path: AppRoutes.specs,
             pageBuilder: (context, state) => const NoTransitionPage(
               child: SpecsPage(),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.dashboard,
+            pageBuilder: (context, state) => const NoTransitionPage(
+              child: DashboardPage(),
             ),
           ),
           GoRoute(

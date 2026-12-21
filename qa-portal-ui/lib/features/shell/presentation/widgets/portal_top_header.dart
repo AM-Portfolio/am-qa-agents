@@ -41,6 +41,7 @@ class _PortalTopHeaderState extends State<PortalTopHeader> {
   bool _catalogLoaded = false;
 
   static const _navHints = <(String title, String route)>[
+    ('Dashboard', AppRoutes.dashboard),
     ('Services', AppRoutes.services),
     ('Runs', AppRoutes.runs),
     ('Profiles', AppRoutes.profiles),
