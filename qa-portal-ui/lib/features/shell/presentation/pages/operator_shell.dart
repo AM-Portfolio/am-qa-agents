@@ -77,8 +77,10 @@ class OperatorShell extends StatelessWidget {
     );
 
     if (confirmed == true && context.mounted) {
-      await getIt<QaAuthService>().logout();
+      // Clear the server-side operator cache while the bearer token is still
+      // attached to Dio. QaAuthService.logout removes that header and token.
       await context.read<_ShellCubit>().logout();
+      await getIt<QaAuthService>().logout();
       if (context.mounted) {
         context.go(AppRoutes.login);
         ScaffoldMessenger.of(context).showSnackBar(
