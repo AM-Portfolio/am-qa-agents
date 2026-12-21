@@ -18,9 +18,13 @@ class OperatorShell extends StatelessWidget {
   final Widget child;
 
   static const _nav = <(String route, String title, IconData icon)>[
+    (AppRoutes.dashboard, 'Dashboard', Icons.dashboard_outlined),
+    (AppRoutes.services, 'Services', Icons.hub_outlined),
     (AppRoutes.runs, 'Runs', Icons.play_circle_outline),
     (AppRoutes.profiles, 'Profiles', Icons.tune),
     (AppRoutes.specs, 'OpenAPI', Icons.api_outlined),
+    (AppRoutes.datasets, 'Datasets', Icons.dataset_outlined),
+    (AppRoutes.flows, 'Flows', Icons.account_tree_outlined),
     (AppRoutes.uiFlows, 'UI flows', Icons.web_asset),
   ];
 
@@ -77,8 +81,10 @@ class OperatorShell extends StatelessWidget {
     );
 
     if (confirmed == true && context.mounted) {
-      await getIt<QaAuthService>().logout();
+      // Clear the server-side operator cache while the bearer token is still
+      // attached to Dio. QaAuthService.logout removes that header and token.
       await context.read<_ShellCubit>().logout();
+      await getIt<QaAuthService>().logout();
       if (context.mounted) {
         context.go(AppRoutes.login);
         ScaffoldMessenger.of(context).showSnackBar(

@@ -16,6 +16,20 @@ vault:
       path: "apps/data/prod/services/am-identity"
     qa-agent:
       path: "apps/data/prod/services/am-qa-agents"
+      mappings:
+        SPT_DATABASE_URL: "SPT_DATABASE_URL"
+        QA_AGENT_DATABASE_URL: "QA_AGENT_DATABASE_URL"
+        SPT_BOOTSTRAP_KEYS: "SPT_BOOTSTRAP_KEYS"
+        SPT_ACL_REQUIRED: "SPT_ACL_REQUIRED"
+        QA_AGENT_GATEWAY_TOKEN: "QA_AGENT_GATEWAY_TOKEN"
+        KEYCLOAK_CENTRAL_ISSUER: "KEYCLOAK_CENTRAL_ISSUER"
+        CENTRAL_LOGIN_URL: "CENTRAL_LOGIN_URL"
+        QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "QA_PORTAL_ALLOW_ANY_CENTRAL_USER"
+        QA_PORTAL_PROVISIONING_ENABLED: "QA_PORTAL_PROVISIONING_ENABLED"
+        QA_AGENT_HITL_AUTO_APPROVE: "QA_AGENT_HITL_AUTO_APPROVE"
+        QA_AGENT_LLM_ENABLED: "QA_AGENT_LLM_ENABLED"
+        GNX_MCP_URL: "GNX_MCP_URL"
+        SPT_PUBLIC_BASE_URL: "SPT_PUBLIC_BASE_URL"
 
 ingress:
   enabled: true
@@ -46,15 +60,7 @@ env:
   APP_ENV: prod
   QA_AGENT_ENV: prod
   DEFAULT_ENVIRONMENT: prod
-  KEYCLOAK_CENTRAL_ISSUER: "https://auth.asrax.in/realms/am-realm"
-  CENTRAL_LOGIN_URL: "https://am.asrax.in/login"
-  QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "true"
-  QA_PORTAL_PROVISIONING_ENABLED: "false"
   SPT_PORTAL_FLUTTER: "false"
   ROOT_PATH: /qa
   LOG_LEVEL: WARN
-  QA_AGENT_HITL_AUTO_APPROVE: "false"
-  QA_AGENT_LLM_ENABLED: "false"
   TEMPORAL_NAMESPACE: qa-agent
-  GNX_MCP_URL: ""
-  SPT_PUBLIC_BASE_URL: "https://am.asrax.in/qa"

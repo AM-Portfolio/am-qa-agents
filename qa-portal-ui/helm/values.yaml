@@ -31,6 +31,18 @@ image:
 security:
   automountServiceAccountToken: false
 
+extraVolumeMounts:
+  - name: nginx-cache
+    mountPath: /var/cache/nginx
+  - name: nginx-run
+    mountPath: /var/run
+
+extraVolumes:
+  - name: nginx-cache
+    emptyDir: {}
+  - name: nginx-run
+    emptyDir: {}
+
 probes:
   port: 8080
   startup:

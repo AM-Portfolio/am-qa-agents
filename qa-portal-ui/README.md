@@ -3,9 +3,9 @@
 Operator portal for **qa-agent** — Flutter operator UI (design system + feature modules).
 
 - **Look & feel:** [`am_design_system`](../../am-modern-ui/am_design_system)
-- **Web:** baked into qa-agent at `/qa/ui` when `SPT_PORTAL_FLUTTER=true`
+- **Web:** separate nginx image `am-qa-portal-ui` (CI: `qa-portal-ui.yml`). Helm keeps `SPT_PORTAL_FLUTTER=false` so qa-agent does not serve a baked SPA.
 - **Windows:** thin Velopack installer — see [`docs/WINDOWS.md`](docs/WINDOWS.md)
-- **HTML** (`static/`, `templates/`) remains the fallback when `SPT_PORTAL_FLUTTER=false`
+- **HTML** (`static/`, `templates/`) remains the in-agent fallback when Flutter portal is off
 
 ## Features
 
