@@ -56,7 +56,7 @@ class QaAuthService {
     final host = Uri.base.host.toLowerCase();
     final realm = host == 'am-preprod.asrax.in'
         ? 'am-qa-agents-preprod'
-        : host == 'am.asrax.in'
+        : (host == 'am.asrax.in' || host == 'qa.asrax.in')
             ? 'am-qa-agents-prod'
             : 'am-qa-agents-dev';
     return 'https://auth.asrax.in/realms/$realm';

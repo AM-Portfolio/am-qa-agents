@@ -15,6 +15,12 @@ vault:
       path: "apps/data/preprod/services/am-identity"
     qa-agent:
       path: "apps/data/preprod/services/am-qa-agents"
+      mappings:
+        FIN_AGENT_BASE_URL: "FIN_AGENT_BASE_URL"
+        TOOL_AGENT_BASE_URL: "TOOL_AGENT_BASE_URL"
+        GNX_MCP_URL: "GNX_MCP_URL"
+        KEYCLOAK_TOKEN_URL: "KEYCLOAK_TOKEN_URL"
+        SPT_PUBLIC_BASE_URL: "SPT_PUBLIC_BASE_URL"
 
 ingress:
   annotations:
@@ -47,16 +53,7 @@ env:
   APP_ENV: preprod
   QA_AGENT_ENV: preprod
   DEFAULT_ENVIRONMENT: preprod
-  # Keycloak SSO credentials for preprod will be supplied via Vault
-  # (apps/data/preprod/services/am-qa-agents) once preprod realm setup is completed.
-  # KEYCLOAK_REALM: "am-qa-agents-preprod"
-  # KEYCLOAK_IDP_ALIAS: "am-preprod"
-  # KEYCLOAK_ISSUER: "https://auth.asrax.in/realms/am-qa-agents-preprod"
   ROOT_PATH: /qa
   LOG_LEVEL: INFO
   TEMPORAL_NAMESPACE: qa-agent
-  FIN_AGENT_BASE_URL: "http://am-fin-agent.am-ai.svc.cluster.local:8100"
-  TOOL_AGENT_BASE_URL: "http://am-tool-agent.am-apps-preprod.svc.cluster.local:8141"
-  GNX_MCP_URL: "https://gitnexus.asrax.in"
-  KEYCLOAK_TOKEN_URL: "http://auth.munish.org/auth/realms/am-preprod-realm/protocol/openid-connect/token"
-  SPT_PUBLIC_BASE_URL: "https://am-preprod.asrax.in/qa"
+  SPT_PORTAL_FLUTTER: "false"

@@ -46,6 +46,35 @@ vault:
         SPT_AUTH_PASSWORD: "SPT_AUTH_PASSWORD"
         QA_PROVISIONER_CLIENT_ID: "QA_PROVISIONER_CLIENT_ID"
         QA_PROVISIONER_CLIENT_SECRET: "QA_PROVISIONER_CLIENT_SECRET"
+        KEYCLOAK_URL: "KEYCLOAK_URL"
+        KEYCLOAK_REALM: "KEYCLOAK_REALM"
+        KEYCLOAK_ISSUER: "KEYCLOAK_ISSUER"
+        KEYCLOAK_QA_CLIENT_ID: "KEYCLOAK_QA_CLIENT_ID"
+        KEYCLOAK_QA_REDIRECT_URI: "KEYCLOAK_QA_REDIRECT_URI"
+        CENTRAL_LOGIN_URL: "CENTRAL_LOGIN_URL"
+        QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "QA_PORTAL_ALLOW_ANY_CENTRAL_USER"
+        QA_PORTAL_PROVISIONING_ENABLED: "QA_PORTAL_PROVISIONING_ENABLED"
+        FIN_AGENT_BASE_URL: "FIN_AGENT_BASE_URL"
+        TOOL_AGENT_BASE_URL: "TOOL_AGENT_BASE_URL"
+        GNX_MCP_URL: "GNX_MCP_URL"
+        QA_AGENT_SKIP_OBSERVE: "QA_AGENT_SKIP_OBSERVE"
+        QA_AGENT_OBSERVE_FORCE_TEMPLATE: "QA_AGENT_OBSERVE_FORCE_TEMPLATE"
+        KEYCLOAK_TOKEN_URL: "KEYCLOAK_TOKEN_URL"
+        OIDC_TOKEN_URL: "OIDC_TOKEN_URL"
+        OIDC_ISSUER: "OIDC_ISSUER"
+        SPT_CATALOG_EXTERNAL: "SPT_CATALOG_EXTERNAL"
+        TEMPORAL_UI_EXTERNAL_URL: "TEMPORAL_UI_EXTERNAL_URL"
+        SPT_PUBLIC_BASE_URL: "SPT_PUBLIC_BASE_URL"
+        QA_AGENT_SPECS_BASE_URL: "QA_AGENT_SPECS_BASE_URL"
+        QA_AGENT_COLOCATED: "QA_AGENT_COLOCATED"
+        SPT_UI_TEST_AGENT_URL: "SPT_UI_TEST_AGENT_URL"
+        UI_TEST_AGENT_URL: "UI_TEST_AGENT_URL"
+        UI_TEST_AGENT_BASE_URL: "UI_TEST_AGENT_BASE_URL"
+        QDRANT_HOST: "QDRANT_HOST"
+        QA_AGENT_SPT_ITERATIONS: "QA_AGENT_SPT_ITERATIONS"
+        QA_AGENT_API_LOAD_ITERATIONS: "QA_AGENT_API_LOAD_ITERATIONS"
+        QA_AGENT_SPT_VUS: "QA_AGENT_SPT_VUS"
+        QA_AGENT_API_LOAD_VUS: "QA_AGENT_API_LOAD_VUS"
       # Do NOT store AM_MCP_CLIENT_SECRET here (identity-oidc owns MCP creds).
 
 ingress:
@@ -79,50 +108,30 @@ env:
   APP_NAME: am-qa-agents
   DEFAULT_ENVIRONMENT: dev
   ROOT_PATH: /qa
-  KEYCLOAK_URL: "https://auth.asrax.in"
-  KEYCLOAK_REALM: "am-qa-agents-dev"
-  KEYCLOAK_ISSUER: "https://auth.asrax.in/realms/am-qa-agents-dev"
-  KEYCLOAK_QA_CLIENT_ID: "am-qa-portal-client"
-  KEYCLOAK_QA_REDIRECT_URI: "https://qa-dev.asrax.in/qa/ui/callback"
-  CENTRAL_LOGIN_URL: "https://am-dev.asrax.in/login"
-  # QA access is granted through the QA realm's federated AM Dev login.
-  # Do not allow the central-session bypass to create QA portal sessions.
-  QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "false"
-  QA_PORTAL_PROVISIONING_ENABLED: "true"
   LOG_LEVEL: INFO
-  # Dig Temporal is registered as namespace "default" (qa-agent NS not created).
   TEMPORAL_NAMESPACE: default
-  # Required for CommitSptWorkflow / release Temporal UI visibility
   QA_AGENT_WORKER_ENABLED: "1"
   TEMPORAL_TASK_QUEUE: "qa-agent-release-dev-v1"
-  FIN_AGENT_BASE_URL: "http://am-fin-agent-dev.am-apps-dev.svc.cluster.local:8100"
-  TOOL_AGENT_BASE_URL: "http://am-tool-agent-dev.am-apps-dev.svc.cluster.local:8141"
-  # Team GitNexus MCP (stand-up: kind-fleet-clusters/gitnexus)
-  GNX_MCP_URL: "https://gitnexus.asrax.in"
-  # Until image with gnx_disabled lands: skip observe→GNX hang (tool-agent/template only)
-  QA_AGENT_SKIP_OBSERVE: "true"
-  QA_AGENT_OBSERVE_FORCE_TEMPLATE: "true"
-  # MCP gateway client_credentials (must match Vault AM_MCP_CLIENT_SECRET realm)
-  KEYCLOAK_TOKEN_URL: "https://auth.asrax.in/realms/am-dev-realm/protocol/openid-connect/token"
-  OIDC_TOKEN_URL: "https://auth.asrax.in/realms/am-dev-realm/protocol/openid-connect/token"
-  OIDC_ISSUER: "https://auth.asrax.in/realms/am-dev-realm"
-  SPT_CATALOG_EXTERNAL: "/catalog-external"
-  TEMPORAL_UI_EXTERNAL_URL: "https://temporal.asrax.in"
-  AM_MCP_CLIENT_ID: "am-mcp-service"
-  SPT_PUBLIC_BASE_URL: "https://am-dev.asrax.in/qa"
-  # Worker/activity Specs calls must stay on loopback (CF hairpin → 405 on POST execute).
-  QA_AGENT_SPECS_BASE_URL: "http://127.0.0.1:8150"
-  QA_AGENT_COLOCATED: "1"
-  SPT_UI_TEST_AGENT_URL: "http://127.0.0.1:8150"
-  UI_TEST_AGENT_URL: "http://127.0.0.1:8150"
-  UI_TEST_AGENT_BASE_URL: "http://127.0.0.1:8150"
-  # Portal SPA is a separate dig Deployment (am-qa-portal-ui-dev). Agent may still
-  # bake web for fallback/local; dig Ingress routes /qa/ui to the portal pod.
   SPT_PORTAL_FLUTTER: "false"
-  # Soft dependency — avoid localhost default noise in cluster
-  QDRANT_HOST: "qdrant.am-ai.svc.cluster.local"
-  # Release mixed smoke: 1 shared iteration across catalog APIs (not 50× load)
-  QA_AGENT_SPT_ITERATIONS: "1"
-  QA_AGENT_API_LOAD_ITERATIONS: "1"
-  QA_AGENT_SPT_VUS: "1"
-  QA_AGENT_API_LOAD_VUS: "1"
+
+# Durable DATA_DIR on dev: authored flows, credentials, schedules and payload sets
+# are JSON files under DATA_DIR (not in Postgres), so without a volume every restart
+# wipes them. The PVC is not templated by the universal chart; create it once with:
+#   kubectl -n am-agents-dev apply -f qa-agent/helm/dev-data-pvc.yaml
+# Helm replaces lists, so catalog-external is repeated here.
+extraVolumeMounts:
+  - name: catalog-external
+    mountPath: /catalog-external
+    readOnly: true
+  - name: qa-data
+    mountPath: /tmp/qa-agent-data
+
+extraVolumes:
+  - name: catalog-external
+    configMap:
+      name: spt-catalog-bundle
+      optional: true
+      defaultMode: 0444
+  - name: qa-data
+    persistentVolumeClaim:
+      claimName: am-qa-agents-dev-data

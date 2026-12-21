@@ -1,0 +1,14 @@
+# Dev data volume for am-qa-agents (see extraVolumes in values.dev.yaml).
+# Apply once: kubectl -n am-agents-dev apply -f qa-agent/helm/dev-data-pvc.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: am-qa-agents-dev-data
+  labels:
+    app.kubernetes.io/name: am-qa-agents
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 1Gi

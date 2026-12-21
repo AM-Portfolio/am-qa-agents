@@ -73,9 +73,24 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
             )
             if response.status_code != 200:
                 raise QARealmProvisioningError("Cannot look up QA realm user")
-            return [
+            matched = [
                 user for user in response.json()
                 if str(user.get("email") or "").casefold() == email
+            ]
+            if matched:
+                return matched
+
+            by_username = await http.get(
+                users_url,
+                params={"username": f"amdev_{subject}", "exact": "true", "max": 2},
+                headers=headers,
+            )
+            if by_username.status_code != 200:
+                raise QARealmProvisioningError("Cannot look up QA realm user")
+            return [
+                user for user in by_username.json()
+                if str(user.get("username") or "").casefold() == f"amdev_{subject}".casefold()
+                and str(user.get("email") or "").casefold() in ("", email)
             ]
 
         users = await lookup()
