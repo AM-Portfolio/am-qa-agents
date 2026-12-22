@@ -67,3 +67,64 @@
    - Check `am-qa-agents-dev` DNS failures for `temporal-rpc-prod.asrax.in:7233` and `qdrant.am-ai.svc.cluster.local:6333`.
    - Produce a complete final `104`-endpoint Market Data SPT report (pass/fail, HTTP status, avg latency, exact error reasons, excluded endpoints).
 4. **Fix the 2 minor Execute bar polish items** on PR #30 (`VUs`/`Calls` floating label top clipping + ensure `Run` / `Clear cache` remain visible at `1536×695`).
+
+---
+
+## 6. Playbook: How to Use QA Agent with MCP to Test Any Service (Reference for `am-market-data` & Next Target: `am-portfolio`)
+
+### A. QA Agent Endpoints & MCP Connection
+- **MCP endpoint (Streamable HTTP / SSE):** `https://qa-dev.asrax.in/qa/mcp`
+- **REST API base:** `https://qa-dev.asrax.in/qa`
+- **Local QA UI:** `http://127.0.0.1:8151` (Dev Portal: `https://qa-dev.asrax.in/qa/ui/`)
+- **OpenAPI schema:** `https://qa-dev.asrax.in/qa/openapi.json`
+- **Key MCP tools** (verify via `POST /qa/mcp` with `tools/list`):
+  - `spt_health` — check QA Agent & DB health
+  - `spt_list_profiles` — list registered test/SPT profiles
+  - `spt_generate_all_payloads` — generate/try payloads for a service (e.g. `service=<svc> environment=dev try_each=true write_back=false allow_llm=false prefer_stored=true max_attempts=1`)
+  - `spt_execute_run` — trigger a profile/config run (if event-loop error occurs, use REST `POST /qa/api/runs/execute`)
+  - `qa_flow_execute` — execute authored multi-step API flows
+- **Key REST endpoints:**
+  - `GET /api/catalog` & `GET /api/catalog/{service}/apis`
+  - `POST /api/catalog/{service}/openapi/seed?environment=dev&from_payload_set=false`
+  - `GET /api/payload-sets?service={service}`
+  - `POST /api/payloads/generate-all`
+  - `POST /api/runs/execute` (async with `wait: false`)
+  - `GET /api/runs/{run_id}`, `/apis`, `/traces`, `/baseline`, `/artifacts`
+
+### B. Step-by-Step Guide to Test Any Service (Next Target: `am-portfolio`)
+1. **Get Service Contract & Templates from `am-specs`:**
+   - OpenAPI snapshot: `a:\InfraCode\AM-Portfolio-grp\am-specs\services\<service>\openapi.json`
+   - Data-gen templates (SoT): `a:\InfraCode\AM-Portfolio-grp\am-specs\templates\data-gen\service\<service>\`
+   - Check Postman collection / datasets if present under `am-specs\services\<service>\datasets\`.
+   - Categorize operations into **safe read-only/query** vs **mutating/admin/destructive** (never run destructive deletes/admin syncs against prod).
+2. **Seed OpenAPI Catalog into Dev QA Agent (bypasses live docs `403`):**
+   - Call `POST https://qa-dev.asrax.in/qa/api/catalog/<service>/openapi/seed?environment=dev&from_payload_set=false`.
+   - **Important:** `openapi_url` in the seed payload **must match** the registered live docs URL for that service (otherwise `load_openapi_document` discards the cache and falls back to `payload-set` v1).
+   - Verify `GET /api/catalog/<service>/apis` returns the full operation count (`source: "synced-cache"`).
+3. **Generate & Sync Test Data:**
+   - Render from `am-specs`:
+     - `python scripts/render_dataset_pack.py --service <service> --tier full --env dev`
+     - `python scripts/sync_datasets_to_qa.py --service <service> --profile full --qa-url https://qa-dev.asrax.in/qa --no-make-active --sync-workflows`
+   - Or generate via QA Agent MCP (`spt_generate_all_payloads` / `POST /api/payloads/generate-all`).
+4. **Align `api_id`s Before Bulk SPT Runs:**
+   - `apply_payload_set` matches strictly by `api_id`.
+   - If `am-specs` uses underscore IDs (`get_v1_...`) while the catalog uses dot/operationId slugs (`get.v1....`), map every entry by `(METHOD, path)` to its exact catalog `api_id` and save into a new payload set version.
+5. **Run the SPT Test & Watch Live in Local QA UI:**
+   - Trigger via `POST https://qa-dev.asrax.in/qa/api/runs/execute` with `config_id`, `environment: "dev"`, `payload_set_version`, `api_ids` (safe list first), `wait: false`.
+   - Open `http://127.0.0.1:8151/runs/<run_id>` in Chrome to watch the **4-stage live workflow pipeline** (`Queued → Running APIs → Collecting Traces → Done`).
+   - Then test mutating/admin endpoints separately with dev-only guards and cleanup.
+6. **Produce the Final Report:**
+   - Fetch `/api/runs/{run_id}/apis` and `/api/runs/{run_id}/traces`.
+   - Report a table with: `API`, `HTTP Status`, `k6 Avg ms`, `Trace ms`, `PASS/FAIL`, exact failure reason, and list of excluded ops.
+
+---
+
+## 7. Permanent Fix & Verify Loop (Rule for Codex)
+If **any** issue occurs during testing (in the **QA Agent backend**, **QA Portal UI**, or the **target service**):
+1. **Diagnose deeply (`systematic-debugging`):** inspect exact HTTP response bodies, pod logs (`kubectl --kubeconfig "C:\Users\ssd26\Downloads\kubeconfig (3).dev"`), events, and Chrome DevTools Network/Console before touching code.
+2. **Fix permanently at the root cause** — never apply symptom-only workarounds. Fix both backend and UI cleanly (using `am_design_system` tokens on UI).
+3. **Add targeted unit/regression tests** and run them.
+4. **Build & deploy via GitHub Actions** (`qa-agent.yml` / `qa-portal-ui.yml`) + `kubectl set image` (local GHCR push is denied on this machine).
+5. **Re-verify live end-to-end** (health check + pod logs + fresh SPT run + Chrome UI screenshot).
+6. **Repeat until 100% verified working.** Do **not** merge any PR until the user explicitly approves.
+
