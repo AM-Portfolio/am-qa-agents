@@ -2628,7 +2628,7 @@ class _LivePipelineCard extends StatelessWidget {
                     height: 2,
                     color: i < activeIdx
                         ? success.withValues(alpha: 0.7)
-                        : context.colors.borderColor,
+                        : context.colors.border,
                   ),
               ],
             ],
@@ -2679,7 +2679,7 @@ class _StagePill extends StatelessWidget {
         ? success.withValues(alpha: 0.12)
         : active
             ? primary.withValues(alpha: 0.16)
-            : context.colors.surfaceColor;
+            : context.colors.surface;
     final fg = done
         ? success
         : active
@@ -2689,7 +2689,7 @@ class _StagePill extends StatelessWidget {
         ? success.withValues(alpha: 0.4)
         : active
             ? primary.withValues(alpha: 0.65)
-            : context.colors.borderColor;
+            : context.colors.border;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
