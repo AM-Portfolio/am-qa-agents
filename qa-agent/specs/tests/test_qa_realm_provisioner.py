@@ -157,3 +157,63 @@ def test_missing_qa_role_is_assigned_and_verified(monkeypatch):
     user = asyncio.run(ensure_qa_realm_user(IDENTITY))
     assert assigned
     assert user.roles == ["access-qa-portal"]
+
+
+def test_existing_user_found_by_email_username_with_empty_email_preserves_profile(monkeypatch):
+    put_body = {}
+    attributes = {}
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/protocol/openid-connect/token"):
+            return httpx.Response(200, json={"access_token": "admin-token"})
+        if path.endswith("/users") and request.method == "GET":
+            if request.url.params.get("email"):
+                return httpx.Response(200, json=[])
+            if request.url.params.get("username") == IDENTITY["email"]:
+                return httpx.Response(200, json=[{
+                    "id": "qa-id", "username": IDENTITY["email"],
+                    "email": "", "enabled": True,
+                }])
+            return httpx.Response(200, json=[])
+        if path.endswith("/federated-identity"):
+            return httpx.Response(200, json=[{
+                "identityProvider": "am-dev", "userId": IDENTITY["sub"],
+            }])
+        if path.endswith("/role-mappings/realm/composite"):
+            return httpx.Response(200, json=[{"name": "access-qa-portal"}])
+        if path.endswith("/users/qa-id") and request.method == "GET":
+            return httpx.Response(200, json={
+                "id": "qa-id", "username": IDENTITY["email"],
+                "firstName": "Md", "lastName": "Sahimuzzaman",
+                "enabled": True, "attributes": attributes,
+            })
+        if path.endswith("/users/qa-id") and request.method == "PUT":
+            put_body.update(json.loads(request.content))
+            attributes.update(put_body["attributes"])
+            return httpx.Response(204)
+        raise AssertionError(path)
+
+    _client(monkeypatch, handler)
+    user = asyncio.run(ensure_qa_realm_user(IDENTITY))
+    assert user.user_id == "qa-id"
+    assert put_body["email"] == IDENTITY["email"]
+    assert put_body["emailVerified"] is True
+    assert put_body["firstName"] == "Md"
+    assert put_body["lastName"] == "Sahimuzzaman"
+
+
+def test_create_conflict_with_empty_lookup_raises_provisioning_error(monkeypatch):
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/protocol/openid-connect/token"):
+            return httpx.Response(200, json={"access_token": "admin-token"})
+        if path.endswith("/users") and request.method == "GET":
+            return httpx.Response(200, json=[])
+        if path.endswith("/users") and request.method == "POST":
+            return httpx.Response(409)
+        raise AssertionError(path)
+
+    _client(monkeypatch, handler)
+    with pytest.raises(QARealmProvisioningError, match="not found after creation"):
+        asyncio.run(ensure_qa_realm_user(IDENTITY))

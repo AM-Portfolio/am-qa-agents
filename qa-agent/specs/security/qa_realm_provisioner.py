@@ -80,6 +80,21 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
             if matched:
                 return matched
 
+            by_email_username = await http.get(
+                users_url,
+                params={"username": email, "exact": "true", "max": 2},
+                headers=headers,
+            )
+            if by_email_username.status_code != 200:
+                raise QARealmProvisioningError("Cannot look up QA realm user")
+            matched = [
+                user for user in by_email_username.json()
+                if str(user.get("username") or "").casefold() == email
+                and str(user.get("email") or "").casefold() in ("", email)
+            ]
+            if matched:
+                return matched
+
             by_username = await http.get(
                 users_url,
                 params={"username": f"amdev_{subject}", "exact": "true", "max": 2},
@@ -112,6 +127,8 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
                 raise QARealmProvisioningError("Cannot create QA realm user")
             created_here = create.status_code in (201, 204)
             users = await lookup()
+        if not users:
+            raise QARealmProvisioningError("QA realm user was not found after creation")
         if len(users) != 1:
             raise QARealmIdentityConflict("QA realm email is ambiguous")
 
@@ -191,12 +208,21 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
         profile_response = await http.get(f"{users_url}/{user_id}", headers=headers)
         if profile_response.status_code != 200:
             raise QARealmProvisioningError("Cannot read QA realm access record")
-        attributes = dict(profile_response.json().get("attributes") or {})
+        profile_data = dict(profile_response.json())
+        attributes = dict(profile_data.get("attributes") or {})
         accessed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         attributes.setdefault("qaPortalFirstAccessAt", [accessed_at])
         attributes["qaPortalLastAccessAt"] = [accessed_at]
+        # Preserve top-level user fields (PUT /users/{id} replaces the full representation in Keycloak).
+        put_payload = {
+            **profile_data,
+            "email": profile_data.get("email") or email,
+            "emailVerified": True,
+            "enabled": profile_data.get("enabled", True),
+            "attributes": attributes,
+        }
         updated = await http.put(
-            f"{users_url}/{user_id}", json={"attributes": attributes}, headers=headers
+            f"{users_url}/{user_id}", json=put_payload, headers=headers
         )
         if updated.status_code != 204:
             raise QARealmProvisioningError("Cannot record QA portal access")
