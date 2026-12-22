@@ -741,6 +741,8 @@ async def api_payloads_generate_all(body: PayloadGenerateAllRequest) -> dict:
         allow_llm=body.allow_llm,
         prefer_stored=body.prefer_stored,
         max_attempts=body.max_attempts,
+        payload_set_version=body.payload_set_version,
+        variables=body.variables,
     )
 
 

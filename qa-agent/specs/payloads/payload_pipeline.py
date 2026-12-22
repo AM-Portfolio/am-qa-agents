@@ -519,6 +519,7 @@ async def ensure_working_payload(
     prefer_stored: bool = False,
     initial_request: dict[str, Any] | None = None,
     initial_source: str | None = None,
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build → Try → optional LLM retries (up to max_attempts) → write set on 2xx.
 
@@ -553,6 +554,30 @@ async def ensure_working_payload(
         mcp_attempted = bool(built.get("mcp_attempted"))
         mcp_fields = list(built.get("mcp_fields") or [])
         mcp_error = built.get("mcp_error")
+
+    if variables:
+        from specs.catalog.catalog_loader import _substitute_value
+        request = _substitute_value(request, variables, {})
+        # Materialize path templates once and reject unresolved runtime placeholders.
+        path_template = str(request.get("path") or "")
+        params = request.get("path_params") if isinstance(request.get("path_params"), dict) else {}
+        for key, value in {**variables, **params}.items():
+            path_template = path_template.replace("{" + str(key) + "}", str(value))
+        request["resolved_path"] = path_template
+
+    unresolved_path = str(request.get("resolved_path") or request.get("path") or "")
+    if re.search(r"\{[^{}]+\}", unresolved_path):
+        return {
+            "ok": False,
+            "service": service,
+            "environment": env,
+            "api_id": api_id or request.get("api_id"),
+            "request": _request_for_ui(request),
+            "attempts": [],
+            "attempts_used": 0,
+            "error": f"unresolved_path_parameters: {unresolved_path}",
+            "source": source,
+        }
 
     attempts: list[dict[str, Any]] = []
     llm_used = False
@@ -745,8 +770,10 @@ async def generate_all_payloads(
     try_each: bool = True,
     write_back: bool = True,
     allow_llm: bool = True,
-    prefer_stored: bool = True,
+    prefer_stored: bool = False,
     max_attempts: int = 3,
+    payload_set_version: int | None = None,
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Prepare working payloads for every Specs OpenAPI API (batch ensure)."""
     from specs.catalog.catalog_loader import load_openapi_document, load_service_apis
@@ -759,8 +786,13 @@ async def generate_all_payloads(
     except Exception:
         pass
 
-    payload_set = ensure_payload_set(service)
+    payload_set = get_payload_set(service, int(payload_set_version)) if payload_set_version is not None else ensure_payload_set(service)
+    if not payload_set:
+        return {"ok": False, "service": service, "environment": env, "error": "payload_set_not_found", "payload_set_version": payload_set_version, "total": 0, "passed": 0, "failed": 0, "results": []}
     set_version = int(payload_set.get("version") or 0)
+    # The current writer targets the active set. Never let a pinned historical set
+    # silently write its generated result into a different active version.
+    effective_write_back = write_back and payload_set_version is None
     stored_apis = payload_set.get("apis") if isinstance(payload_set.get("apis"), dict) else {}
 
     apis_data = load_service_apis(service, env)
@@ -837,12 +869,13 @@ async def generate_all_payloads(
             method=method,
             path=path,
             api_id=api_id or None,
-            write_back=write_back,
+            write_back=effective_write_back,
             allow_llm=allow_llm,
             max_attempts=max_attempts,
             prefer_stored=prefer_stored,
             initial_request=initial_req,
             initial_source=initial_source,
+            variables=variables,
         )
         # If schema/set failed but we now have ids, one more try with run context
         if (
@@ -859,12 +892,13 @@ async def generate_all_payloads(
                     method=method,
                     path=path,
                     api_id=api_id or None,
-                    write_back=write_back,
+                    write_back=effective_write_back,
                     allow_llm=allow_llm,
                     max_attempts=max_attempts,
                     prefer_stored=False,
                     initial_request=seeded,
                     initial_source="run-context",
+                    variables=variables,
                 )
         ok = bool(out.get("ok"))
         if ok:
@@ -881,7 +915,7 @@ async def generate_all_payloads(
         if ps.get("version") is not None:
             set_version = int(ps["version"])
         # Refresh stored map after writes so later ops see updates if needed
-        if ok and write_back:
+        if ok and effective_write_back:
             fresh = get_payload_set(service, None)
             if fresh and isinstance(fresh.get("apis"), dict):
                 stored_apis = fresh["apis"]

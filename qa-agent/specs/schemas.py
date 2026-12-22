@@ -259,8 +259,10 @@ class PayloadGenerateAllRequest(BaseModel):
     try_each: bool = True
     write_back: bool = True
     allow_llm: bool = True
-    prefer_stored: bool = True
+    prefer_stored: bool = False
     max_attempts: int = 3
+    payload_set_version: int | None = None
+    variables: dict[str, Any] = Field(default_factory=dict)
 
 
 class PayloadImportRequest(BaseModel):

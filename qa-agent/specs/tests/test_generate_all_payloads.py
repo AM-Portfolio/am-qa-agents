@@ -10,6 +10,26 @@ from specs.payloads.payload_pipeline import (
     ensure_working_payload,
     generate_all_payloads,
 )
+from specs.catalog.catalog_loader import resolve_api
+
+
+def test_resolve_api_keeps_json_types_and_resolves_path_query_and_body():
+    api = resolve_api(
+        {
+            "id": "sample",
+            "method": "POST",
+            "path": "/items/{item_id}",
+            "path_params": {"item_id": "{{item_id}}"},
+            "query": {"enabled": "{{enabled}}"},
+            "body": {"symbols": ["{{symbol}}"], "limit": 3},
+        },
+        {"item_id": "item-7", "enabled": True, "symbol": "ABC"},
+        {},
+    )
+    assert api["resolved_path"] == "/items/item-7"
+    assert api["query"] == {"enabled": True}
+    assert api["body"] == {"symbols": ["ABC"], "limit": 3}
+    assert api["headers"]["Content-Type"] == "application/json"
 
 
 def test_resolved_path_substitutes_path_params():
@@ -186,3 +206,25 @@ async def test_generate_all_aggregates_counts():
     assert out["failed"] == 1
     assert out["payload_set_version"] == 1
     assert out["results"][1]["attempts_used"] == 3
+
+
+@pytest.mark.asyncio
+async def test_generate_all_uses_requested_payload_set_version_and_variables():
+    apis = {"apis": [{"id": "a", "method": "GET", "path": "/items/{id}"}]}
+    with (
+        patch("specs.catalog.openapi_sync.sync_openapi_for_service", return_value={"ok": True}),
+        patch("specs.payloads.payload_store.get_payload_set", return_value={"version": 7, "apis": {}}) as get_set,
+        patch("specs.catalog.catalog_loader.load_service_apis", return_value=apis),
+        patch("specs.catalog.catalog_loader.load_openapi_document", return_value={"operation_count": 1}),
+        patch("specs.payloads.payload_pipeline.ensure_working_payload", new=AsyncMock(return_value={"ok": True, "source": "schema", "payload_set": {"version": 7}})) as ensure,
+        patch("specs.payloads.payload_pipeline.settings") as settings,
+    ):
+        settings.default_environment = "dev"
+        out = await generate_all_payloads(
+            service="sample", payload_set_version=7, variables={"id": "item-7"}, write_back=False
+        )
+
+    get_set.assert_called_once_with("sample", 7)
+    assert ensure.await_args.kwargs["variables"] == {"id": "item-7"}
+    assert ensure.await_args.kwargs["write_back"] is False
+    assert out["payload_set_version"] == 7

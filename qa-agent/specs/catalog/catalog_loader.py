@@ -1447,13 +1447,32 @@ def list_service_api_ids(service: str, environment: str | None = None) -> list[s
     ]
 
 
-def _substitute(value: str, ctx: dict[str, str], env_ctx: dict[str, str] | None = None) -> str:
+def _substitute(value: str, ctx: dict[str, Any], env_ctx: dict[str, Any] | None = None) -> str:
     out = value
     for key, val in (env_ctx or {}).items():
-        out = out.replace(f"{{{{env.{key}}}}}", val)
+        out = out.replace(f"{{{{env.{key}}}}}", str(val))
     for key, val in ctx.items():
-        out = out.replace(f"{{{{{key}}}}}", val)
+        out = out.replace(f"{{{{{key}}}}}", str(val))
     return out
+
+
+def _substitute_value(value: Any, ctx: dict[str, Any], env_ctx: dict[str, Any] | None = None) -> Any:
+    """Resolve placeholders recursively without converting JSON values to Python text."""
+    if isinstance(value, dict):
+        return {str(k): _substitute_value(v, ctx, env_ctx) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_substitute_value(v, ctx, env_ctx) for v in value]
+    if not isinstance(value, str):
+        return value
+    # Preserve the original type when a value consists of exactly one placeholder.
+    import re
+    match = re.fullmatch(r"\{\{(?:env\.)?([^{}]+)}}", value)
+    if match:
+        key = match.group(1)
+        source = env_ctx or {} if value.startswith("{{env.") else ctx
+        if key in source:
+            return source[key]
+    return _substitute(value, ctx, env_ctx)
 
 
 def build_env_ctx(config: dict[str, Any]) -> dict[str, str]:
@@ -1472,6 +1491,12 @@ def resolve_api(api: dict[str, Any], ctx: dict[str, str], env_ctx: dict[str, str
     resolved = dict(api)
     resolved["name"] = _substitute(str(api.get("name", api.get("id", ""))), ctx, env_ctx)
     resolved["path"] = _substitute(str(api.get("path", "/")), ctx, env_ctx)
+    path_params = _substitute_value(api.get("path_params") or {}, ctx, env_ctx)
+    resolved["path_params"] = path_params
+    resolved_path = resolved["path"]
+    for key, val in (path_params.items() if isinstance(path_params, dict) else []):
+        resolved_path = resolved_path.replace("{" + str(key) + "}", str(val))
+    resolved["resolved_path"] = resolved_path
     headers = {}
     for k, v in (api.get("headers") or {}).items():
         val = _substitute(str(v), ctx, env_ctx)
@@ -1482,17 +1507,20 @@ def resolve_api(api: dict[str, Any], ctx: dict[str, str], env_ctx: dict[str, str
     if token and not any(str(k).lower() == "authorization" for k in headers):
         headers["Authorization"] = token
     resolved["headers"] = headers
-    query: dict[str, str] = {}
+    query: dict[str, Any] = {}
     for k, v in (api.get("query") or {}).items():
-        val = _substitute(str(v), ctx, env_ctx)
-        if val:
+        val = _substitute_value(v, ctx, env_ctx)
+        if val is not None and val != "":
             query[str(k)] = val
     resolved["query"] = query
     if api.get("body") is not None:
-        resolved["body"] = _substitute(str(api["body"]), ctx, env_ctx)
+        resolved["body"] = _substitute_value(api["body"], ctx, env_ctx)
     else:
         resolved["body"] = None
     resolved["method"] = str(api.get("method", "GET")).upper()
+    if resolved["body"] is not None and resolved["method"] not in ("GET", "HEAD"):
+        if not any(str(k).lower() == "content-type" for k in headers):
+            headers["Content-Type"] = "application/json"
     resolved["checks"] = list(api.get("checks") or ["status_2xx"])
     return resolved
 
