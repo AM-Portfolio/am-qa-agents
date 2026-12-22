@@ -434,315 +434,377 @@ class _ExecuteBarView extends StatelessWidget {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        'Execute',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              color: context.colors.actionPrimaryBg,
-                              fontWeight: FontWeight.w700,
-                            ),
-                      ),
-                      const SizedBox(width: 8),
-                      Chip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: Icon(
-                          Icons.favorite,
-                          size: 12,
-                          color: apiOk
-                              ? context.statusSuccess
-                              : context.statusError,
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Text(
+                          'Execute',
+                          style:
+                              Theme.of(context).textTheme.titleSmall?.copyWith(
+                                    color: context.colors.actionPrimaryBg,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                         ),
-                        label: Text(
-                          apiOk ? 'api ok' : (apiMessage ?? 'api down'),
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                      ),
-                      const Spacer(),
-                      if (onClearCache != null)
-                        TextButton.icon(
-                          onPressed: onClearCache,
-                          icon: const Icon(Icons.cleaning_services, size: 16),
-                          label: const Text('Clear cache'),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      _dd(
-                        width: 260,
-                        label: 'Config',
-                        value: state.configId,
-                        items: [
-                          for (final c in state.configs)
-                            DropdownMenuItem(
-                              value: '${c['id']}',
-                              child: Text(
-                                _configLabel(c),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: state.busy
-                            ? null
-                            : (v) =>
-                                context.read<_ExecuteCubit>().selectConfig(v),
-                      ),
-                      _dd(
-                        width: 136,
-                        label: 'Preset',
-                        value: state.preset,
-                        items: const [
-                          DropdownMenuItem(value: 'custom', child: Text('custom')),
-                          DropdownMenuItem(value: 'smoke', child: Text('smoke 1×1')),
-                          DropdownMenuItem(value: 'load', child: Text('load 20×50')),
-                          DropdownMenuItem(value: '20u-50', child: Text('20u×50')),
-                          DropdownMenuItem(value: 'stress', child: Text('stress')),
-                        ],
-                        onChanged: state.busy
-                            ? null
-                            : (v) {
-                                if (v != null) {
-                                  context.read<_ExecuteCubit>().applyPreset(v);
-                                }
-                              },
-                      ),
-                      _dd(
-                        width: 136,
-                        label: 'Runner',
-                        value: state.testType,
-                        items: const [
-                          DropdownMenuItem(value: 'k6', child: Text('API (k6)')),
-                          DropdownMenuItem(
-                            value: 'playwright',
-                            child: Text('UI (PW)'),
+                        const SizedBox(width: 8),
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: Icon(
+                            Icons.favorite,
+                            size: 12,
+                            color: apiOk
+                                ? context.statusSuccess
+                                : context.statusError,
                           ),
-                          DropdownMenuItem(value: 'mixed', child: Text('Mixed')),
-                        ],
-                        onChanged: state.busy
-                            ? null
-                            : (v) {
-                                if (v != null) {
-                                  context.read<_ExecuteCubit>().setTestType(v);
-                                }
-                              },
-                      ),
-                      _dd(
-                        width: 116,
-                        label: 'Intensity',
-                        value: state.runProfile,
-                        items: const [
-                          DropdownMenuItem(value: 'debug', child: Text('1-call')),
-                          DropdownMenuItem(value: 'load', child: Text('load')),
-                        ],
-                        onChanged: state.busy
-                            ? null
-                            : (v) {
-                                if (v != null) {
-                                  context.read<_ExecuteCubit>().setRunProfile(v);
-                                }
-                              },
-                      ),
-                      SizedBox(
-                        width: 72,
-                        height: 40,
-                        child: TextFormField(
-                          key: ValueKey('vus-${state.vus}'),
-                          initialValue: '${state.vus}',
-                          enabled: !state.audienceLocked && !state.busy,
-                          decoration: InputDecoration(
-                            labelText: 'VUs',
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 10,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: AppRadii.input,
-                            ),
-                          ),
-                          keyboardType: TextInputType.number,
-                          onChanged: (v) {
-                            final n = int.tryParse(v);
-                            if (n != null) {
-                              context.read<_ExecuteCubit>().setVus(n);
-                            }
-                          },
-                        ),
-                      ),
-                      SizedBox(
-                        width: 80,
-                        height: 40,
-                        child: TextFormField(
-                          key: ValueKey('calls-${state.calls}'),
-                          initialValue: '${state.calls}',
-                          enabled: !state.audienceLocked && !state.busy,
-                          decoration: InputDecoration(
-                            labelText: 'Calls',
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 10,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: AppRadii.input,
-                            ),
-                          ),
-                          keyboardType: TextInputType.number,
-                          onChanged: (v) {
-                            final n = int.tryParse(v);
-                            if (n != null) {
-                              context.read<_ExecuteCubit>().setCalls(n);
-                            }
-                          },
-                        ),
-                      ),
-                      if (state.testType != 'playwright')
-                        SizedBox(
-                          height: 40,
-                          child: OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              shape: RoundedRectangleBorder(
-                                borderRadius:
-                                    AppRadii.input,
-                              ),
-                            ),
-                            onPressed:
-                                state.busy ? null : () => _pickApis(context),
-                            child: Text(
-                              state.selectedApiIds.isEmpty
-                                  ? 'APIs: all'
-                                  : 'APIs: ${state.selectedApiIds.length}',
-                            ),
+                          label: Text(
+                            apiOk ? 'api ok' : (apiMessage ?? 'api down'),
+                            style: const TextStyle(fontSize: 11),
                           ),
                         ),
-                      if (needsUi) ...[
+                        const SizedBox(width: 8),
                         _dd(
-                          width: 190,
-                          label: 'UI flow',
-                          value: state.uiProfile,
+                          context: context,
+                          width: 300,
+                          menuMaxWidth: 420,
+                          label: 'Config',
+                          value: state.configId,
                           items: [
-                            const DropdownMenuItem(
-                              value: null,
-                              child: Text('(none)'),
-                            ),
-                            for (final id in state.flowIds)
+                            for (final c in state.configs)
                               DropdownMenuItem(
-                                value: id,
-                                child: Text(id, overflow: TextOverflow.ellipsis),
+                                value: '${c['id']}',
+                                child: Text(
+                                  _configLabel(c),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                          ],
-                          onChanged: state.busy
-                              ? null
-                              : (v) => context
-                                  .read<_ExecuteCubit>()
-                                  .setUiProfile(v),
-                        ),
-                        _dd(
-                          width: 156,
-                          label: 'UI suite',
-                          value: state.uiSuite,
-                          items: [
-                            const DropdownMenuItem(
-                              value: null,
-                              child: Text('(none)'),
-                            ),
-                            for (final id in state.suiteIds)
-                              DropdownMenuItem(value: id, child: Text(id)),
-                            const DropdownMenuItem(
-                              value: 'smoke',
-                              child: Text('smoke'),
-                            ),
-                            const DropdownMenuItem(
-                              value: 'release_gate',
-                              child: Text('release_gate'),
-                            ),
                           ],
                           onChanged: state.busy
                               ? null
                               : (v) =>
-                                  context.read<_ExecuteCubit>().setUiSuite(v),
+                                  context.read<_ExecuteCubit>().selectConfig(v),
                         ),
-                      ],
-                      SizedBox(
-                        height: 40,
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            shape: RoundedRectangleBorder(
-                              borderRadius:
-                                  AppRadii.input,
+                        const SizedBox(width: 8),
+                        _dd(
+                          context: context,
+                          width: 136,
+                          label: 'Preset',
+                          value: state.preset,
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'custom',
+                              child: Text('custom'),
                             ),
-                          ),
-                          onPressed: state.busy
+                            DropdownMenuItem(
+                              value: 'smoke',
+                              child: Text('smoke 1×1'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'load',
+                              child: Text('load 20×50'),
+                            ),
+                            DropdownMenuItem(
+                              value: '20u-50',
+                              child: Text('20u×50'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'stress',
+                              child: Text('stress'),
+                            ),
+                          ],
+                          onChanged: state.busy
                               ? null
-                              : () async {
-                                  // Prefer service from /services/:id or /specs?spec=
-                                  final loc = GoRouterState.of(context).uri;
-                                  String? routeService;
-                                  final path = loc.path;
-                                  final m = RegExp(r'^/services/([^/]+)')
-                                      .firstMatch(path);
-                                  if (m != null) {
-                                    routeService =
-                                        Uri.decodeComponent(m.group(1)!);
-                                  } else {
-                                    final spec = loc.queryParameters['spec'];
-                                    if (spec != null && spec.isNotEmpty) {
-                                      routeService = spec;
-                                    }
-                                  }
-                                  final env = loc.queryParameters['env'];
-                                  final id =
-                                      await context.read<_ExecuteCubit>().run(
-                                            service: routeService,
-                                            environment: env,
-                                          );
-                                  if (id != null &&
-                                      id.isNotEmpty &&
-                                      context.mounted) {
-                                    context.go('/runs/$id');
+                              : (v) {
+                                  if (v != null) {
+                                    context
+                                        .read<_ExecuteCubit>()
+                                        .applyPreset(v);
                                   }
                                 },
-                          icon: state.busy
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.play_arrow, size: 18),
-                          label: const Text('Run'),
                         ),
-                      ),
-                      if (state.lastRunId != null)
+                        const SizedBox(width: 8),
+                        _dd(
+                          context: context,
+                          width: 130,
+                          label: 'Runner',
+                          value: state.testType,
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'k6',
+                              child: Text('API (k6)'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'playwright',
+                              child: Text('UI (PW)'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'mixed',
+                              child: Text('Mixed'),
+                            ),
+                          ],
+                          onChanged: state.busy
+                              ? null
+                              : (v) {
+                                  if (v != null) {
+                                    context
+                                        .read<_ExecuteCubit>()
+                                        .setTestType(v);
+                                  }
+                                },
+                        ),
+                        const SizedBox(width: 8),
+                        _dd(
+                          context: context,
+                          width: 112,
+                          label: 'Intensity',
+                          value: state.runProfile,
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'debug',
+                              child: Text('1-call'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'load',
+                              child: Text('load'),
+                            ),
+                          ],
+                          onChanged: state.busy
+                              ? null
+                              : (v) {
+                                  if (v != null) {
+                                    context
+                                        .read<_ExecuteCubit>()
+                                        .setRunProfile(v);
+                                  }
+                                },
+                        ),
+                        const SizedBox(width: 8),
                         SizedBox(
-                          height: 40,
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
+                          width: 68,
+                          height: 36,
+                          child: TextFormField(
+                            key: ValueKey('vus-${state.vus}'),
+                            initialValue: '${state.vus}',
+                            enabled: !state.audienceLocked && !state.busy,
+                            decoration: InputDecoration(
+                              labelText: 'VUs',
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: AppRadii.input,
+                              ),
+                            ),
+                            keyboardType: TextInputType.number,
+                            onChanged: (v) {
+                              final n = int.tryParse(v);
+                              if (n != null) {
+                                context.read<_ExecuteCubit>().setVus(n);
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 72,
+                          height: 36,
+                          child: TextFormField(
+                            key: ValueKey('calls-${state.calls}'),
+                            initialValue: '${state.calls}',
+                            enabled: !state.audienceLocked && !state.busy,
+                            decoration: InputDecoration(
+                              labelText: 'Calls',
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: AppRadii.input,
+                              ),
+                            ),
+                            keyboardType: TextInputType.number,
+                            onChanged: (v) {
+                              final n = int.tryParse(v);
+                              if (n != null) {
+                                context.read<_ExecuteCubit>().setCalls(n);
+                              }
+                            },
+                          ),
+                        ),
+                        if (state.testType != 'playwright') ...[
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            height: 36,
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: AppRadii.input,
+                                ),
+                              ),
+                              onPressed:
+                                  state.busy ? null : () => _pickApis(context),
+                              child: Text(
+                                state.selectedApiIds.isEmpty
+                                    ? 'APIs: all'
+                                    : 'APIs: ${state.selectedApiIds.length}',
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (needsUi) ...[
+                          const SizedBox(width: 8),
+                          _dd(
+                            context: context,
+                            width: 190,
+                            menuMaxWidth: 280,
+                            label: 'UI flow',
+                            value: state.uiProfile,
+                            items: [
+                              const DropdownMenuItem(
+                                value: null,
+                                child: Text('(none)'),
+                              ),
+                              for (final id in state.flowIds)
+                                DropdownMenuItem(
+                                  value: id,
+                                  child:
+                                      Text(id, overflow: TextOverflow.ellipsis),
+                                ),
+                            ],
+                            onChanged: state.busy
+                                ? null
+                                : (v) => context
+                                    .read<_ExecuteCubit>()
+                                    .setUiProfile(v),
+                          ),
+                          const SizedBox(width: 8),
+                          _dd(
+                            context: context,
+                            width: 156,
+                            label: 'UI suite',
+                            value: state.uiSuite,
+                            items: [
+                              const DropdownMenuItem(
+                                value: null,
+                                child: Text('(none)'),
+                              ),
+                              for (final id in state.suiteIds)
+                                DropdownMenuItem(value: id, child: Text(id)),
+                              const DropdownMenuItem(
+                                value: 'smoke',
+                                child: Text('smoke'),
+                              ),
+                              const DropdownMenuItem(
+                                value: 'release_gate',
+                                child: Text('release_gate'),
+                              ),
+                            ],
+                            onChanged: state.busy
+                                ? null
+                                : (v) =>
+                                    context.read<_ExecuteCubit>().setUiSuite(v),
+                          ),
+                        ],
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: 36,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 14),
                               shape: RoundedRectangleBorder(
-                                borderRadius:
-                                    AppRadii.input,
+                                borderRadius: AppRadii.input,
                               ),
                             ),
                             onPressed: state.busy
                                 ? null
-                                : () =>
-                                    context.read<_ExecuteCubit>().stopLast(),
-                            icon: const Icon(Icons.stop, size: 16),
-                            label: const Text('Stop'),
+                                : () async {
+                                    // Prefer service from /services/:id or /specs?spec=
+                                    final loc = GoRouterState.of(context).uri;
+                                    String? routeService;
+                                    final path = loc.path;
+                                    final m = RegExp(r'^/services/([^/]+)')
+                                        .firstMatch(path);
+                                    if (m != null) {
+                                      routeService =
+                                          Uri.decodeComponent(m.group(1)!);
+                                    } else {
+                                      final spec = loc.queryParameters['spec'];
+                                      if (spec != null && spec.isNotEmpty) {
+                                        routeService = spec;
+                                      }
+                                    }
+                                    final env = loc.queryParameters['env'];
+                                    final id = await context
+                                        .read<_ExecuteCubit>()
+                                        .run(
+                                          service: routeService,
+                                          environment: env,
+                                        );
+                                    if (id != null &&
+                                        id.isNotEmpty &&
+                                        context.mounted) {
+                                      context.go('/runs/$id');
+                                    }
+                                  },
+                            icon: state.busy
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.play_arrow, size: 18),
+                            label: const Text('Run'),
                           ),
                         ),
-                      if (state.audienceLocked)
-                        Chip(
-                          label: Text('${state.audience} → 1×1'),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                    ],
+                        if (state.lastRunId != null) ...[
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            height: 36,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: AppRadii.input,
+                                ),
+                              ),
+                              onPressed: state.busy
+                                  ? null
+                                  : () =>
+                                      context.read<_ExecuteCubit>().stopLast(),
+                              icon: const Icon(Icons.stop, size: 16),
+                              label: const Text('Stop'),
+                            ),
+                          ),
+                        ],
+                        if (state.audienceLocked) ...[
+                          const SizedBox(width: 8),
+                          Chip(
+                            label: Text('${state.audience} → 1×1'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ],
+                        if (onClearCache != null) ...[
+                          const SizedBox(width: 4),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: onClearCache,
+                            icon: const Icon(Icons.cleaning_services, size: 16),
+                            label: const Text('Clear cache'),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                   if (state.message != null) ...[
                     const SizedBox(height: 6),
@@ -773,28 +835,33 @@ class _ExecuteBarView extends StatelessWidget {
   }
 
   Widget _dd({
+    required BuildContext context,
     required double width,
     required String label,
     required String? value,
     required List<DropdownMenuItem<String?>> items,
     required ValueChanged<String?>? onChanged,
+    double? menuMaxWidth,
   }) {
     return SizedBox(
       width: width,
-      height: 40,
-      child: DropdownButtonFormField<String?>(
+      height: 36,
+      child: CustomDropdown<String?>(
         key: ValueKey('$label-$value'),
-        initialValue: value,
+        value: value,
+        hint: label,
+        height: 36,
+        fontSize: DropdownConfig.compact.fontSize,
+        iconSize: DropdownConfig.compact.iconSize,
+        borderRadius: 10,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
         isExpanded: true,
-        decoration: InputDecoration(
-          labelText: label,
-          isDense: true,
-          border: OutlineInputBorder(
-            borderRadius: AppRadii.input,
-          ),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        ),
+        enabled: onChanged != null,
+        backgroundColor: context.colors.surface,
+        menuBackgroundColor: Theme.of(context).cardColor,
+        borderColor: context.colors.border,
+        textColor: context.colors.textPrimary,
+        menuMaxWidth: menuMaxWidth,
         items: items,
         onChanged: onChanged,
       ),
