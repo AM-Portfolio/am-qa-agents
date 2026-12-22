@@ -45,10 +45,14 @@ _TRY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 
 
 @router.get("/health")
-async def health() -> dict:
+async def health(
+    details: bool = Query(default=False, description="Include DB latency and run counts"),
+) -> dict:
+    if not details:
+        return {"status": "ok", "service": settings.app_name}
     from specs.services import health as svc_health
 
-    return svc_health()
+    return await asyncio.to_thread(svc_health)
 
 
 @router.get("/ready")

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:am_design_system/am_design_system.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/api/friendly_api_error.dart';
 import '../../../../core/config/portal_config.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/router/app_router.dart';
@@ -122,11 +124,21 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
 
   final RunsRepository _repo;
   final String runId;
+  Timer? _pollTimer;
+
+  @override
+  Future<void> close() {
+    _pollTimer?.cancel();
+    return super.close();
+  }
 
   Future<Map<String, dynamic>> loadObsLogs() => _repo.obsLogs(runId);
 
-  Future<void> load() async {
-    emit(state.copyWith(loading: true, error: null));
+  Future<void> load({bool silent = false}) async {
+    _pollTimer?.cancel();
+    if (!silent) {
+      emit(state.copyWith(loading: true, error: null));
+    }
     try {
       final run = await _repo.getRun(runId);
       List<Map<String, dynamic>> arts = const [];
@@ -145,6 +157,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       try {
         baseline = await _repo.baseline(runId);
       } catch (_) {}
+      if (isClosed) return;
       emit(
         state.copyWith(
           loading: false,
@@ -153,16 +166,18 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
           apis: apis,
           traces: traces,
           baseline: baseline,
+          error: null,
         ),
       );
       final status = '${run['status'] ?? ''}';
       if (status == 'running' || status == 'pending') {
-        Future<void>.delayed(const Duration(seconds: 2), () {
-          if (!isClosed) load();
+        _pollTimer = Timer(const Duration(seconds: 2), () {
+          if (!isClosed) load(silent: true);
         });
       }
     } catch (e) {
-      emit(state.copyWith(loading: false, error: e.toString()));
+      if (isClosed) return;
+      emit(state.copyWith(loading: false, error: friendlyApiError(e)));
     }
   }
 
@@ -194,16 +209,18 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
         ),
       );
     } catch (e) {
-      emit(state.copyWith(error: e.toString()));
+      emit(state.copyWith(error: friendlyApiError(e)));
     }
   }
 
   Future<void> stop() async {
+    emit(state.copyWith(actionBusy: true, error: null));
     try {
       await _repo.stopRun(runId);
-      await load();
+      emit(state.copyWith(actionBusy: false));
+      await load(silent: true);
     } catch (e) {
-      emit(state.copyWith(error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
     }
   }
 
@@ -230,7 +247,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return _runIdFrom(out);
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -255,7 +272,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return _runIdFrom(out);
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -267,7 +284,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return out;
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -279,7 +296,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return out;
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -291,7 +308,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return out;
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -526,6 +543,11 @@ class _RunDetailView extends StatelessWidget {
                         ),
                       if (isLive)
                         FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor:
+                                context.statusError.withValues(alpha: 0.14),
+                            foregroundColor: context.statusError,
+                          ),
                           onPressed: state.actionBusy ? null : () => cubit.stop(),
                           icon: const Icon(Icons.stop),
                           label: const Text('Stop'),
@@ -581,9 +603,36 @@ class _RunDetailView extends StatelessWidget {
               ),
               if (state.error != null && state.run.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(
-                  state.error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                GlassCard(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.wifi_off_rounded,
+                        size: 16,
+                        color: context.statusWarning,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          state.error!,
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: context.colors.textSecondary,
+                                  ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => cubit.load(),
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: const Text('Retry'),
+                      ),
+                    ],
+                  ),
                 ),
               ],
               const SizedBox(height: 8),
@@ -594,7 +643,8 @@ class _RunDetailView extends StatelessWidget {
                 children: [
                   Chip(
                     label: Text(status.isEmpty ? 'unknown' : status),
-                    backgroundColor: AppColors.primary.withValues(alpha: 0.12),
+                    backgroundColor:
+                        context.colors.actionPrimaryBg.withValues(alpha: 0.12),
                   ),
                   Text(
                     '${run['test_type'] ?? ''} · '
@@ -604,11 +654,24 @@ class _RunDetailView extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (run['passed'] == true)
-                    const Chip(label: Text('passed'), avatar: Icon(Icons.check, size: 16)),
-                  if (run['passed'] == false && status != 'running')
+                    Chip(
+                      label: const Text('passed'),
+                      avatar: Icon(
+                        Icons.check,
+                        size: 16,
+                        color: context.statusSuccess,
+                      ),
+                    ),
+                  if (run['passed'] == false &&
+                      status != 'running' &&
+                      status != 'pending')
                     Chip(
                       label: const Text('failed'),
-                      avatar: Icon(Icons.close, size: 16, color: Theme.of(context).colorScheme.error),
+                      avatar: Icon(
+                        Icons.close,
+                        size: 16,
+                        color: context.statusError,
+                      ),
                     ),
                   if (run['api_count'] != null ||
                       run['api_pass_count'] != null ||
@@ -632,7 +695,16 @@ class _RunDetailView extends StatelessWidget {
                     ),
                 ],
               ),
-              if (liveMap != null) ...[
+              if (isLive) ...[
+                const SizedBox(height: 8),
+                _LivePipelineCard(
+                  status: status,
+                  liveMap: liveMap,
+                  apiCount: run['api_count'],
+                  passCount: run['api_pass_count'],
+                  failCount: run['api_fail_count'],
+                ),
+              ] else if (liveMap != null) ...[
                 const SizedBox(height: 8),
                 LinearProgressIndicator(
                   value: liveMap['pct'] is num
@@ -2442,6 +2514,226 @@ class _ApisTab extends StatelessWidget {
                 ),
               ),
             ),
+    );
+  }
+}
+
+class _LivePipelineCard extends StatelessWidget {
+  const _LivePipelineCard({
+    required this.status,
+    this.liveMap,
+    this.apiCount,
+    this.passCount,
+    this.failCount,
+  });
+
+  final String status;
+  final Map<String, dynamic>? liveMap;
+  final Object? apiCount;
+  final Object? passCount;
+  final Object? failCount;
+
+  static const _stages = ['Queued', 'Running APIs', 'Collecting Traces', 'Done'];
+
+  int _activeStageIndex() {
+    if (status == 'pending') return 0;
+    final phase = '${liveMap?['phase'] ?? ''}'.toLowerCase();
+    if (phase.contains('trace') ||
+        phase.contains('collect') ||
+        phase.contains('artifact') ||
+        phase.contains('report')) {
+      return 2;
+    }
+    if (phase.contains('done') || phase.contains('complete')) return 3;
+    return 1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeIdx = _activeStageIndex();
+    final pctRaw = liveMap?['pct'];
+    final pct = pctRaw is num ? pctRaw.toDouble().clamp(0, 100) / 100 : null;
+    final phase = '${liveMap?['phase'] ?? ''}'.trim();
+    final msg = '${liveMap?['message'] ?? ''}'.trim();
+    final primary = context.colors.actionPrimaryBg;
+    final success = context.statusSuccess;
+    final error = context.statusError;
+
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: primary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                status == 'pending' ? 'Queued…' : 'Live Run in Progress',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: primary,
+                    ),
+              ),
+              const Spacer(),
+              if (apiCount != null || passCount != null || failCount != null)
+                Text.rich(
+                  TextSpan(
+                    style: Theme.of(context).textTheme.bodySmall,
+                    children: [
+                      TextSpan(
+                        text: '${passCount ?? 0} pass',
+                        style: TextStyle(
+                          color: success,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const TextSpan(text: ' · '),
+                      TextSpan(
+                        text: '${failCount ?? 0} fail',
+                        style: TextStyle(
+                          color: (failCount is num && (failCount as num) > 0)
+                              ? error
+                              : context.colors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (apiCount != null) TextSpan(text: ' / $apiCount'),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (var i = 0; i < _stages.length; i++) ...[
+                Expanded(
+                  child: _StagePill(
+                    label: _stages[i],
+                    done: i < activeIdx,
+                    active: i == activeIdx,
+                  ),
+                ),
+                if (i < _stages.length - 1)
+                  Container(
+                    width: 14,
+                    height: 2,
+                    color: i < activeIdx
+                        ? success.withValues(alpha: 0.7)
+                        : context.colors.borderSubtle,
+                  ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadii.pill),
+            child: LinearProgressIndicator(
+              value: pct,
+              minHeight: 6,
+              backgroundColor: primary.withValues(alpha: 0.12),
+              color: primary,
+            ),
+          ),
+          if (phase.isNotEmpty || msg.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              [if (phase.isNotEmpty) phase, if (msg.isNotEmpty) msg].join(' — '),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.colors.textSecondary,
+                  ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StagePill extends StatelessWidget {
+  const _StagePill({
+    required this.label,
+    required this.done,
+    required this.active,
+  });
+
+  final String label;
+  final bool done;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = context.colors.actionPrimaryBg;
+    final success = context.statusSuccess;
+    final bg = done
+        ? success.withValues(alpha: 0.12)
+        : active
+            ? primary.withValues(alpha: 0.16)
+            : context.colors.surfaceSubtle;
+    final fg = done
+        ? success
+        : active
+            ? primary
+            : context.colors.textSecondary;
+    final border = done
+        ? success.withValues(alpha: 0.4)
+        : active
+            ? primary.withValues(alpha: 0.65)
+            : context.colors.borderSubtle;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(AppRadii.input),
+        border: Border.all(color: border),
+        boxShadow: active
+            ? [
+                BoxShadow(
+                  color: primary.withValues(alpha: 0.22),
+                  blurRadius: 8,
+                  spreadRadius: 0,
+                ),
+              ]
+            : null,
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            done
+                ? Icons.check_circle_rounded
+                : active
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_unchecked_rounded,
+            size: 13,
+            color: fg,
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: fg,
+                    fontWeight: active || done ? FontWeight.w700 : FontWeight.w500,
+                  ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

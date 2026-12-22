@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/api/friendly_api_error.dart';
 import '../../../../core/di/injection.dart';
 import '../../data/execute_repository.dart';
 
@@ -173,7 +174,7 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
       );
       await _syncFromConfig(state.configId);
     } catch (e) {
-      if (!isClosed) emit(state.copyWith(message: e.toString()));
+      if (!isClosed) emit(state.copyWith(message: friendlyApiError(e)));
     }
   }
 
@@ -306,7 +307,7 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
       emit(state.copyWith(busy: false, message: 'Started', lastRunId: runId));
       return runId;
     } catch (e) {
-      emit(state.copyWith(busy: false, message: e.toString()));
+      emit(state.copyWith(busy: false, message: friendlyApiError(e)));
       return null;
     }
   }
@@ -321,7 +322,7 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
       await _repo.stopRun(id);
       emit(state.copyWith(message: 'Stop requested', clearLastRun: true));
     } catch (e) {
-      emit(state.copyWith(message: e.toString()));
+      emit(state.copyWith(message: friendlyApiError(e)));
     }
   }
 }
@@ -430,7 +431,6 @@ class _ExecuteBarView extends StatelessWidget {
             builder: (context, state) {
               final needsUi =
                   state.testType == 'playwright' || state.testType == 'mixed';
-              final cfg = state.selectedConfig;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -439,7 +439,7 @@ class _ExecuteBarView extends StatelessWidget {
                       Text(
                         'Execute',
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              color: AppColors.primary,
+                              color: context.colors.actionPrimaryBg,
                               fontWeight: FontWeight.w700,
                             ),
                       ),
@@ -450,8 +450,8 @@ class _ExecuteBarView extends StatelessWidget {
                           Icons.favorite,
                           size: 12,
                           color: apiOk
-                              ? Colors.green
-                              : Theme.of(context).colorScheme.error,
+                              ? context.statusSuccess
+                              : context.statusError,
                         ),
                         label: Text(
                           apiOk ? 'api ok' : (apiMessage ?? 'api down'),
@@ -474,7 +474,7 @@ class _ExecuteBarView extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       _dd(
-                        width: 220,
+                        width: 260,
                         label: 'Config',
                         value: state.configId,
                         items: [
@@ -493,7 +493,7 @@ class _ExecuteBarView extends StatelessWidget {
                                 context.read<_ExecuteCubit>().selectConfig(v),
                       ),
                       _dd(
-                        width: 110,
+                        width: 136,
                         label: 'Preset',
                         value: state.preset,
                         items: const [
@@ -512,7 +512,7 @@ class _ExecuteBarView extends StatelessWidget {
                               },
                       ),
                       _dd(
-                        width: 120,
+                        width: 136,
                         label: 'Runner',
                         value: state.testType,
                         items: const [
@@ -532,7 +532,7 @@ class _ExecuteBarView extends StatelessWidget {
                               },
                       ),
                       _dd(
-                        width: 100,
+                        width: 116,
                         label: 'Intensity',
                         value: state.runProfile,
                         items: const [
@@ -549,14 +549,21 @@ class _ExecuteBarView extends StatelessWidget {
                       ),
                       SizedBox(
                         width: 72,
+                        height: 40,
                         child: TextFormField(
                           key: ValueKey('vus-${state.vus}'),
                           initialValue: '${state.vus}',
                           enabled: !state.audienceLocked && !state.busy,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'VUs',
                             isDense: true,
-                            border: OutlineInputBorder(),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(AppRadii.input),
+                            ),
                           ),
                           keyboardType: TextInputType.number,
                           onChanged: (v) {
@@ -569,14 +576,21 @@ class _ExecuteBarView extends StatelessWidget {
                       ),
                       SizedBox(
                         width: 80,
+                        height: 40,
                         child: TextFormField(
                           key: ValueKey('calls-${state.calls}'),
                           initialValue: '${state.calls}',
                           enabled: !state.audienceLocked && !state.busy,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Calls',
                             isDense: true,
-                            border: OutlineInputBorder(),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(AppRadii.input),
+                            ),
                           ),
                           keyboardType: TextInputType.number,
                           onChanged: (v) {
@@ -588,17 +602,27 @@ class _ExecuteBarView extends StatelessWidget {
                         ),
                       ),
                       if (state.testType != 'playwright')
-                        OutlinedButton(
-                          onPressed: state.busy ? null : () => _pickApis(context),
-                          child: Text(
-                            state.selectedApiIds.isEmpty
-                                ? 'APIs: all'
-                                : 'APIs: ${state.selectedApiIds.length}',
+                        SizedBox(
+                          height: 40,
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              shape: RoundedRectangleBorder(
+                                borderRadius:
+                                    BorderRadius.circular(AppRadii.input),
+                              ),
+                            ),
+                            onPressed:
+                                state.busy ? null : () => _pickApis(context),
+                            child: Text(
+                              state.selectedApiIds.isEmpty
+                                  ? 'APIs: all'
+                                  : 'APIs: ${state.selectedApiIds.length}',
+                            ),
                           ),
                         ),
                       if (needsUi) ...[
                         _dd(
-                          width: 150,
+                          width: 190,
                           label: 'UI flow',
                           value: state.uiProfile,
                           items: [
@@ -619,7 +643,7 @@ class _ExecuteBarView extends StatelessWidget {
                                   .setUiProfile(v),
                         ),
                         _dd(
-                          width: 120,
+                          width: 156,
                           label: 'UI suite',
                           value: state.uiSuite,
                           items: [
@@ -644,68 +668,93 @@ class _ExecuteBarView extends StatelessWidget {
                                   context.read<_ExecuteCubit>().setUiSuite(v),
                         ),
                       ],
-                      FilledButton.icon(
-                        onPressed: state.busy
-                            ? null
-                            : () async {
-                                // Prefer service from /services/:id or /specs?spec=
-                                final loc = GoRouterState.of(context).uri;
-                                String? routeService;
-                                final path = loc.path;
-                                final m = RegExp(r'^/services/([^/]+)').firstMatch(path);
-                                if (m != null) {
-                                  routeService = Uri.decodeComponent(m.group(1)!);
-                                } else {
-                                  final spec = loc.queryParameters['spec'];
-                                  if (spec != null && spec.isNotEmpty) {
-                                    routeService = spec;
-                                  }
-                                }
-                                final env = loc.queryParameters['env'];
-                                final id = await context.read<_ExecuteCubit>().run(
-                                      service: routeService,
-                                      environment: env,
-                                    );
-                                if (id != null &&
-                                    id.isNotEmpty &&
-                                    context.mounted) {
-                                  context.go('/runs/$id');
-                                }
-                              },
-                        icon: state.busy
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.play_arrow, size: 18),
-                        label: const Text('Run'),
-                      ),
-                      if (state.lastRunId != null)
-                        OutlinedButton.icon(
+                      SizedBox(
+                        height: 40,
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius:
+                                  BorderRadius.circular(AppRadii.input),
+                            ),
+                          ),
                           onPressed: state.busy
                               ? null
-                              : () => context.read<_ExecuteCubit>().stopLast(),
-                          icon: const Icon(Icons.stop, size: 16),
-                          label: const Text('Stop'),
+                              : () async {
+                                  // Prefer service from /services/:id or /specs?spec=
+                                  final loc = GoRouterState.of(context).uri;
+                                  String? routeService;
+                                  final path = loc.path;
+                                  final m = RegExp(r'^/services/([^/]+)')
+                                      .firstMatch(path);
+                                  if (m != null) {
+                                    routeService =
+                                        Uri.decodeComponent(m.group(1)!);
+                                  } else {
+                                    final spec = loc.queryParameters['spec'];
+                                    if (spec != null && spec.isNotEmpty) {
+                                      routeService = spec;
+                                    }
+                                  }
+                                  final env = loc.queryParameters['env'];
+                                  final id =
+                                      await context.read<_ExecuteCubit>().run(
+                                            service: routeService,
+                                            environment: env,
+                                          );
+                                  if (id != null &&
+                                      id.isNotEmpty &&
+                                      context.mounted) {
+                                    context.go('/runs/$id');
+                                  }
+                                },
+                          icon: state.busy
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.play_arrow, size: 18),
+                          label: const Text('Run'),
+                        ),
+                      ),
+                      if (state.lastRunId != null)
+                        SizedBox(
+                          height: 40,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              shape: RoundedRectangleBorder(
+                                borderRadius:
+                                    BorderRadius.circular(AppRadii.input),
+                              ),
+                            ),
+                            onPressed: state.busy
+                                ? null
+                                : () =>
+                                    context.read<_ExecuteCubit>().stopLast(),
+                            icon: const Icon(Icons.stop, size: 16),
+                            label: const Text('Stop'),
+                          ),
                         ),
                       if (state.audienceLocked)
                         Chip(
                           label: Text('${state.audience} → 1×1'),
                           visualDensity: VisualDensity.compact,
                         ),
-                      if (cfg != null)
-                        Text(
-                          '${cfg['service'] ?? ''}/${cfg['environment'] ?? ''}',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      if (state.message != null)
-                        Text(
-                          state.message!,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
                     ],
                   ),
+                  if (state.message != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      state.message!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: context.colors.textSecondary,
+                          ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ],
               );
             },
@@ -732,6 +781,7 @@ class _ExecuteBarView extends StatelessWidget {
   }) {
     return SizedBox(
       width: width,
+      height: 40,
       child: DropdownButtonFormField<String?>(
         key: ValueKey('$label-$value'),
         initialValue: value,
@@ -739,8 +789,11 @@ class _ExecuteBarView extends StatelessWidget {
         decoration: InputDecoration(
           labelText: label,
           isDense: true,
-          border: const OutlineInputBorder(),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadii.input),
+          ),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         ),
         items: items,
         onChanged: onChanged,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import urllib.error
 import urllib.request
@@ -882,7 +883,8 @@ async def api_list_runs(
     limit: int = Query(10, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> dict:
-    runs, total = list_runs(
+    runs, total = await asyncio.to_thread(
+        list_runs,
         limit=limit,
         offset=offset,
         service=service,
@@ -921,7 +923,7 @@ async def api_compare_runs(
 
 @app.get("/api/runs/{run_id}")
 async def api_get_run(run_id: str) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     # Always rebuild so UID/vars track current GRAFANA_* settings (old runs
@@ -961,7 +963,8 @@ async def api_run_progress(
 ) -> dict:
     """Lightweight callback from k6 for live UI progress (file-backed, reload-safe)."""
     body = body or {}
-    result = increment_run_progress(
+    result = await asyncio.to_thread(
+        increment_run_progress,
         run_id,
         event=str(body.get("event") or "tick"),
         total=body.get("total"),
@@ -990,7 +993,7 @@ async def api_run_sample(
     run_id: str, body: dict[str, Any] = Body(default_factory=dict)
 ) -> dict:
     """Receive one request/response sample from a k6 VU (per-call traces for inspector)."""
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         return {"ok": False, "reason": "missing"}
     if not body.get("api_id"):
@@ -999,41 +1002,44 @@ async def api_run_sample(
     art_dir.mkdir(parents=True, exist_ok=True)
     path = art_dir / "traces.json"
     async with _sample_lock(run_id):
-        traces: list[dict[str, Any]] = []
-        if path.is_file():
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, list):
-                    traces = data
-            except Exception:
-                traces = []
-        if len(traces) >= settings.trace_max_calls:
-            return {
-                "ok": True,
-                "api_id": str(body.get("api_id")),
-                "count": len(traces),
-                "truncated": True,
-            }
-        aid = str(body.get("api_id"))
-        sample = dict(body)
-        # Server assigns monotonic call_index (k6 VUs have separate JS heaps)
-        sample["call_index"] = len(traces) + 1
-        traces.append(sample)
-        path.write_text(json.dumps(traces, indent=2, default=str), encoding="utf-8")
-        # Reflect latest HTTP status into live api_summary when present
-        api_summary = list(row.get("api_summary") or [])
-        for api_row in api_summary:
-            if str(api_row.get("api_id")) == aid:
-                api_row["status"] = (sample.get("response") or {}).get("status")
-                api_row["trace_available"] = True
-                if sample.get("timings"):
-                    api_row["duration_ms"] = (sample.get("timings") or {}).get(
-                        "duration_ms"
-                    )
-                break
-        if api_summary:
-            update_run(run_id, {"api_summary": api_summary})
-        return {"ok": True, "api_id": aid, "count": len(traces)}
+        def _record_sample() -> dict[str, Any]:
+            traces: list[dict[str, Any]] = []
+            if path.is_file():
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    if isinstance(data, list):
+                        traces = data
+                except Exception:
+                    traces = []
+            if len(traces) >= settings.trace_max_calls:
+                return {
+                    "ok": True,
+                    "api_id": str(body.get("api_id")),
+                    "count": len(traces),
+                    "truncated": True,
+                }
+            aid = str(body.get("api_id"))
+            sample = dict(body)
+            # Server assigns monotonic call_index (k6 VUs have separate JS heaps)
+            sample["call_index"] = len(traces) + 1
+            traces.append(sample)
+            path.write_text(json.dumps(traces, indent=2, default=str), encoding="utf-8")
+            # Reflect latest HTTP status into live api_summary when present
+            api_summary = list(row.get("api_summary") or [])
+            for api_row in api_summary:
+                if str(api_row.get("api_id")) == aid:
+                    api_row["status"] = (sample.get("response") or {}).get("status")
+                    api_row["trace_available"] = True
+                    if sample.get("timings"):
+                        api_row["duration_ms"] = (sample.get("timings") or {}).get(
+                            "duration_ms"
+                        )
+                    break
+            if api_summary:
+                update_run(run_id, {"api_summary": api_summary})
+            return {"ok": True, "api_id": aid, "count": len(traces)}
+
+        return await asyncio.to_thread(_record_sample)
 
 
 @app.get("/api/runs/{run_id}/apis")
@@ -1044,10 +1050,10 @@ async def api_run_apis(
     limit: int = Query(500, le=1000),
     offset: int = 0,
 ) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
-    apis = get_run_api_index(run_id) or row.get("api_summary") or []
+    apis = await asyncio.to_thread(get_run_api_index, run_id) or row.get("api_summary") or []
     filtered, total = filter_api_index(
         apis, failed_only=failed_only, q=q, limit=limit, offset=offset
     )
@@ -1062,11 +1068,16 @@ async def api_run_traces(
     limit: int = Query(500, le=1000),
     offset: int = 0,
 ) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
-    traces, total = list_run_traces(
-        run_id, api_id=api_id, failed_only=failed_only, limit=limit, offset=offset
+    traces, total = await asyncio.to_thread(
+        list_run_traces,
+        run_id,
+        api_id=api_id,
+        failed_only=failed_only,
+        limit=limit,
+        offset=offset,
     )
     return {"run_id": run_id, "traces": traces, "count": len(traces), "total": total}
 
@@ -1077,7 +1088,7 @@ async def api_run_obs_logs(
     limit: int = Query(100, le=500),
 ) -> dict:
     """Platform logs (Grafana/Loki) keyed by run trace_id / correlation_id."""
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     from specs.observability.obs_logs import fetch_obs_logs
@@ -1095,7 +1106,7 @@ async def api_run_obs_logs(
 
 @app.get("/api/runs/{run_id}/traces/{index}")
 async def api_run_trace_at_index(run_id: str, index: int) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     trace = get_run_trace_at(run_id, index, redact=True)
@@ -1106,7 +1117,7 @@ async def api_run_trace_at_index(run_id: str, index: int) -> dict:
 
 @app.get("/api/runs/{run_id}/apis/{api_id}/trace")
 async def api_run_api_trace(run_id: str, api_id: str) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     trace = get_run_trace(run_id, api_id, redact=True)
@@ -1119,7 +1130,7 @@ async def api_run_api_trace(run_id: str, api_id: str) -> dict:
 async def api_save_payload_from_run(
     run_id: str, api_id: str, body: SavePayloadRequest | None = None
 ) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     name = (body.name if body else None) or "default"
@@ -1323,19 +1334,21 @@ async def api_execute_run(body: RunExecuteRequest, request: Request) -> dict:
 
 @app.get("/api/runs/{run_id}/baseline")
 async def api_run_baseline(run_id: str) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
-    prev = previous_for_profile(str(row.get("config_id") or ""), exclude_run_id=run_id)
+    prev = await asyncio.to_thread(
+        previous_for_profile, str(row.get("config_id") or ""), exclude_run_id=run_id
+    )
     if not prev:
         return {"ok": False, "message": "no previous run for profile"}
-    cmp = compare_runs(str(prev.get("id")), run_id)
+    cmp = await asyncio.to_thread(compare_runs, str(prev.get("id")), run_id)
     return {"ok": True, "previous": prev, "compare": cmp}
 
 
 @app.post("/api/runs/{run_id}/stop")
 async def api_stop_run(run_id: str) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     if row.get("status") != "running":
@@ -1517,7 +1530,7 @@ async def api_save_config_from_run(run_id: str, name: str | None = None) -> dict
 
 @app.get("/api/runs/{run_id}/export")
 async def api_export_run(run_id: str) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     return row
@@ -1622,7 +1635,7 @@ async def api_ui_delete_suite(suite_id: str, reset: bool = False) -> dict:
 
 @app.get("/api/runs/{run_id}/ui-report")
 async def api_run_ui_report(run_id: str) -> dict:
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     if row.get("ui_report"):
@@ -1639,52 +1652,55 @@ async def api_run_ui_report(run_id: str) -> dict:
 @app.get("/api/runs/{run_id}/artifacts")
 async def api_run_artifacts(run_id: str) -> dict:
     """List downloadable attachments for a run (HTML report, traces, etc.)."""
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     from specs.persistence.artifact_store import artifact_dir, portal_artifact_url
 
-    art_dir = artifact_dir(run_id)
-    known = {
-        str(a.get("name")): a for a in (row.get("artifacts") or []) if a.get("name")
-    }
-    on_disk: dict[str, Path] = {}
-    if art_dir.is_dir():
-        for path in art_dir.iterdir():
-            if path.is_file():
-                on_disk[path.name] = path
+    def _list_artifacts() -> dict[str, Any]:
+        art_dir = artifact_dir(run_id)
+        known = {
+            str(a.get("name")): a for a in (row.get("artifacts") or []) if a.get("name")
+        }
+        on_disk: dict[str, Path] = {}
+        if art_dir.is_dir():
+            for path in art_dir.iterdir():
+                if path.is_file():
+                    on_disk[path.name] = path
 
-    names = set(on_disk) | set(known)
-    # Virtual durable report when DB has ui_report but disk/MinIO lost the HTML
-    if row.get("ui_report") and "ui-report.html" not in names:
-        names.add("ui-report.html")
-    if row.get("ui_report") and "ui-report.json" not in names:
-        names.add("ui-report.json")
+        names = set(on_disk) | set(known)
+        # Virtual durable report when DB has ui_report but disk/MinIO lost the HTML
+        if row.get("ui_report") and "ui-report.html" not in names:
+            names.add("ui-report.html")
+        if row.get("ui_report") and "ui-report.json" not in names:
+            names.add("ui-report.json")
 
-    files: list[dict[str, Any]] = []
-    for name in sorted(names):
-        meta = known.get(name) or {}
-        path = on_disk.get(name)
-        size = path.stat().st_size if path is not None else meta.get("size")
-        available = (
-            path is not None
-            or bool(meta.get("minio_key"))
-            or (
-                name in ("ui-report.html", "ui-report.json")
-                and bool(row.get("ui_report"))
+        files: list[dict[str, Any]] = []
+        for name in sorted(names):
+            meta = known.get(name) or {}
+            path = on_disk.get(name)
+            size = path.stat().st_size if path is not None else meta.get("size")
+            available = (
+                path is not None
+                or bool(meta.get("minio_key"))
+                or (
+                    name in ("ui-report.html", "ui-report.json")
+                    and bool(row.get("ui_report"))
+                )
             )
-        )
-        files.append(
-            {
-                "name": name,
-                "size": size,
-                "url": portal_artifact_url(run_id, name),
-                "minio_url": meta.get("minio_url"),
-                "kind": _artifact_kind(name),
-                "available": available,
-            }
-        )
-    return {"run_id": run_id, "artifacts": files, "count": len(files)}
+            files.append(
+                {
+                    "name": name,
+                    "size": size,
+                    "url": portal_artifact_url(run_id, name),
+                    "minio_url": meta.get("minio_url"),
+                    "kind": _artifact_kind(name),
+                    "available": available,
+                }
+            )
+        return {"run_id": run_id, "artifacts": files, "count": len(files)}
+
+    return await asyncio.to_thread(_list_artifacts)
 
 
 def _artifact_kind(name: str) -> str:
@@ -1723,7 +1739,7 @@ async def api_run_artifact_file(run_id: str, name: str):
     from specs.persistence.artifact_store import download_from_minio
     from specs.persistence.ui_report_html import render_ui_report_html
 
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     # Prevent path traversal
@@ -1798,7 +1814,7 @@ async def api_run_artifact_file(run_id: str, name: str):
 async def api_run_playwright_trace(run_id: str):
     from fastapi.responses import FileResponse
 
-    row = get_run(run_id)
+    row = await asyncio.to_thread(get_run, run_id)
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     path = Path(settings.data_dir) / "artifacts" / run_id / "playwright-trace.zip"

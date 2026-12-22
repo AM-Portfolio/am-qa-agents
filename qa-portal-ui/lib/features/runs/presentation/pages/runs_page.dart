@@ -404,11 +404,27 @@ class _RunsViewState extends State<_RunsView> {
                                 r['failed_count'] ??
                                 r['fail_count'];
                             final passed = r['passed'];
-                            final outcome = passed == true
-                                ? 'PASS'
-                                : (passed == false
-                                    ? 'FAIL'
-                                    : status.toUpperCase());
+                            final isLive =
+                                status == 'running' || status == 'pending';
+                            final isCancelled = status == 'cancelled';
+                            final outcome = isLive
+                                ? status.toUpperCase()
+                                : isCancelled
+                                    ? 'CANCELLED'
+                                    : (passed == true
+                                        ? 'PASS'
+                                        : (passed == false
+                                            ? 'FAIL'
+                                            : status.toUpperCase()));
+                            final outcomeColor = isLive
+                                ? context.statusInfo
+                                : isCancelled
+                                    ? context.statusWarning
+                                    : (passed == true
+                                        ? context.statusSuccess
+                                        : (passed == false
+                                            ? context.statusError
+                                            : null));
                             final shortId = id.length > 8 ? id.substring(0, 8) : id;
                             final runParams = r['payloads_used'] is Map
                                 ? ((r['payloads_used'] as Map)['run_params'] is Map
@@ -447,13 +463,7 @@ class _RunsViewState extends State<_RunsView> {
                                         outcome,
                                         style: TextStyle(
                                           fontWeight: FontWeight.w600,
-                                          color: passed == true
-                                              ? Colors.green
-                                              : (passed == false
-                                                  ? Theme.of(context)
-                                                      .colorScheme
-                                                      .error
-                                                  : null),
+                                          color: outcomeColor,
                                         ),
                                       ),
                                     ),
@@ -552,7 +562,7 @@ class _RunsViewState extends State<_RunsView> {
                                       child: Text(vus == null ? '—' : '$vus'),
                                     ),
                                     Expanded(
-                                      flex: 2,
+                                      flex: 3,
                                       child: _ApiCountsCell(
                                         apiCount: apiCount,
                                         passN: passN,
@@ -698,14 +708,17 @@ class _ApiCountsCell extends StatelessWidget {
           const TextSpan(text: ' · '),
           TextSpan(
             text: '$pass✓',
-            style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w600),
+            style: TextStyle(
+              color: context.statusSuccess,
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const TextSpan(text: ' '),
           TextSpan(
             text: '$fail✗',
             style: TextStyle(
               color: (failNum != null && failNum > 0)
-                  ? Theme.of(context).colorScheme.error
+                  ? context.statusError
                   : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55),
               fontWeight: FontWeight.w600,
             ),
@@ -726,10 +739,10 @@ class _StatusDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (status) {
-      'passed' || 'completed' => Colors.green,
-      'failed' || 'error' => Theme.of(context).colorScheme.error,
-      'running' || 'pending' => AppColors.primary,
-      'cancelled' => Colors.orange,
+      'passed' || 'completed' => context.statusSuccess,
+      'failed' || 'error' => context.statusError,
+      'running' || 'pending' => context.colors.actionPrimaryBg,
+      'cancelled' => context.statusWarning,
       _ => Theme.of(context).colorScheme.outline,
     };
     return CircleAvatar(radius: 6, backgroundColor: color);

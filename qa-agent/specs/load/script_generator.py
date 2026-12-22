@@ -173,8 +173,8 @@ function doRequest(api) {{
   const params = {{
     headers: api.headers || {{}},
     tags,
-    // Fail hung backends before k6's 60s default so release smoke finishes faster.
-    timeout: '30s',
+    // Default 60s timeout for slow dev/staging backends.
+    timeout: '60s',
   }};
   const start = Date.now();
   let res;
