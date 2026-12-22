@@ -91,6 +91,43 @@ def test_existing_unlinked_email_is_not_silently_claimed(monkeypatch):
         asyncio.run(ensure_qa_realm_user(IDENTITY))
 
 
+def test_existing_linked_email_username_is_found_when_email_search_is_empty(monkeypatch):
+    attributes = {}
+    lookups = []
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/protocol/openid-connect/token"):
+            return httpx.Response(200, json={"access_token": "admin-token"})
+        if path.endswith("/users") and request.method == "GET":
+            lookups.append(dict(request.url.params))
+            if request.url.params.get("username") == IDENTITY["email"]:
+                return httpx.Response(200, json=[{
+                    "id": "qa-id", "email": IDENTITY["email"],
+                    "username": IDENTITY["email"], "enabled": True,
+                }])
+            return httpx.Response(200, json=[])
+        if path.endswith("/users") and request.method == "POST":
+            raise AssertionError("Existing user must not be created again")
+        if path.endswith("/federated-identity"):
+            return httpx.Response(200, json=[{
+                "identityProvider": "Am-dev", "userId": IDENTITY["sub"],
+            }])
+        if path.endswith("/role-mappings/realm/composite"):
+            return httpx.Response(200, json=[{"name": "access-qa-portal"}])
+        if path.endswith("/users/qa-id") and request.method == "GET":
+            return httpx.Response(200, json={"attributes": attributes})
+        if path.endswith("/users/qa-id") and request.method == "PUT":
+            attributes.update(json.loads(request.content)["attributes"])
+            return httpx.Response(204)
+        raise AssertionError(path)
+
+    _client(monkeypatch, handler)
+    user = asyncio.run(ensure_qa_realm_user(IDENTITY))
+    assert user.user_id == "qa-id"
+    assert [params.get("username") for params in lookups] == [None, IDENTITY["email"]]
+
+
 def test_stale_identity_link_is_rejected(monkeypatch):
     def handler(request):
         path = request.url.path

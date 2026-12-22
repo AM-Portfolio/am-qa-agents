@@ -80,6 +80,24 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
             if matched:
                 return matched
 
+            # Some Keycloak realm search configurations do not return an
+            # existing user for the email filter, while an exact username
+            # lookup does. Older QA accounts use the email as username.
+            by_email_username = await http.get(
+                users_url,
+                params={"username": email, "exact": "true", "max": 2},
+                headers=headers,
+            )
+            if by_email_username.status_code != 200:
+                raise QARealmProvisioningError("Cannot look up QA realm user")
+            matched = [
+                user for user in by_email_username.json()
+                if str(user.get("username") or "").casefold() == email
+                and str(user.get("email") or "").casefold() == email
+            ]
+            if matched:
+                return matched
+
             by_username = await http.get(
                 users_url,
                 params={"username": f"amdev_{subject}", "exact": "true", "max": 2},
@@ -112,6 +130,8 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
                 raise QARealmProvisioningError("Cannot create QA realm user")
             created_here = create.status_code in (201, 204)
             users = await lookup()
+        if not users:
+            raise QARealmProvisioningError("QA realm user was not found after creation")
         if len(users) != 1:
             raise QARealmIdentityConflict("QA realm email is ambiguous")
 
@@ -128,7 +148,7 @@ async def ensure_qa_realm_user(identity: dict) -> QARealmUser:
             raise QARealmProvisioningError("Cannot inspect QA realm identity link")
         links = [
             link for link in links_response.json()
-            if link.get("identityProvider") == alias
+            if str(link.get("identityProvider") or "").casefold() == alias.casefold()
         ]
         if links and str(links[0].get("userId")) != subject:
             raise QARealmIdentityConflict(
