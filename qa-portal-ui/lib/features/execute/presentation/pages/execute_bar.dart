@@ -562,7 +562,7 @@ class _ExecuteBarView extends StatelessWidget {
                               vertical: 10,
                             ),
                             border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(AppRadii.input),
+                              borderRadius: AppRadii.input,
                             ),
                           ),
                           keyboardType: TextInputType.number,
@@ -589,7 +589,7 @@ class _ExecuteBarView extends StatelessWidget {
                               vertical: 10,
                             ),
                             border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(AppRadii.input),
+                              borderRadius: AppRadii.input,
                             ),
                           ),
                           keyboardType: TextInputType.number,
@@ -608,7 +608,7 @@ class _ExecuteBarView extends StatelessWidget {
                             style: OutlinedButton.styleFrom(
                               shape: RoundedRectangleBorder(
                                 borderRadius:
-                                    BorderRadius.circular(AppRadii.input),
+                                    AppRadii.input,
                               ),
                             ),
                             onPressed:
@@ -674,7 +674,7 @@ class _ExecuteBarView extends StatelessWidget {
                           style: FilledButton.styleFrom(
                             shape: RoundedRectangleBorder(
                               borderRadius:
-                                  BorderRadius.circular(AppRadii.input),
+                                  AppRadii.input,
                             ),
                           ),
                           onPressed: state.busy
@@ -726,7 +726,7 @@ class _ExecuteBarView extends StatelessWidget {
                             style: OutlinedButton.styleFrom(
                               shape: RoundedRectangleBorder(
                                 borderRadius:
-                                    BorderRadius.circular(AppRadii.input),
+                                    AppRadii.input,
                               ),
                             ),
                             onPressed: state.busy
@@ -790,7 +790,7 @@ class _ExecuteBarView extends StatelessWidget {
           labelText: label,
           isDense: true,
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppRadii.input),
+            borderRadius: AppRadii.input,
           ),
           contentPadding:
               const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
