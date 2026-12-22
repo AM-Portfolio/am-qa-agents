@@ -244,3 +244,32 @@ def test_provisioned_session_fails_closed_on_conflicting_identity(monkeypatch):
             "/api/v1/auth/central-session", {"access_token": token}
         )))
     assert exc.value.status_code == 409
+
+
+def test_central_session_exchanges_identity_handoff_when_not_in_memory(monkeypatch):
+    token = _unsigned_jwt(
+        {
+            "iss": "https://auth.asrax.in/realms/am-dev-realm",
+            "exp": int(time.time()) + 600,
+            "email": "operator@asrax.in",
+            "preferred_username": "operator",
+            "realm_access": {"roles": ["qa_operator"]},
+        }
+    )
+
+    async def fake_exchange(code: str) -> str:
+        assert code == "identity-minted-code"
+        return token
+
+    monkeypatch.setattr("specs.main._exchange_identity_handoff", fake_exchange)
+    monkeypatch.setenv("QA_PORTAL_PROVISIONING_ENABLED", "false")
+    result = asyncio.run(
+        qa_portal_central_session(
+            _request(
+                "/api/v1/auth/central-session",
+                {"handoff": "identity-minted-code", "state": "/ui-flows"},
+            )
+        )
+    )
+    assert result["access_token"] == token
+    assert result["user"]["email"] == "operator@asrax.in"

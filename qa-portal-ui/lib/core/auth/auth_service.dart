@@ -139,9 +139,12 @@ class QaAuthService {
   }
 
   void redirectToCentralLogin() {
-    // Modern UI authenticates the operator, then returns to /qa/ui/?qa_sso=1
-    // with a short-lived AM handoff for central-session.
-    final returnUrl = '${Uri.base.origin}/qa/ui/?qa_sso=1';
+    // Modern UI authenticates the operator, then returns with a short-lived AM
+    // handoff for central-session. Local runs are served at `/`, cluster at `/qa/ui/`.
+    final host = Uri.base.host.toLowerCase();
+    final isLocal = host == 'localhost' || host == '127.0.0.1';
+    final returnPath = isLocal ? '/' : '/qa/ui/';
+    final returnUrl = '${Uri.base.origin}$returnPath?qa_sso=1';
     final query = <String, String>{
       'redirect': returnUrl,
     };

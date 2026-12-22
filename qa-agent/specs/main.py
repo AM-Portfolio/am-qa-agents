@@ -789,6 +789,39 @@ async def qa_portal_linked_session(request: Request) -> dict:
     }
 
 
+async def _exchange_identity_handoff(code: str) -> str:
+    """Exchange a handoff code minted by am-identity when not present locally."""
+    import httpx as _httpx
+    from urllib.parse import urlsplit as _urlsplit
+
+    identity_base = _os.environ.get("AM_IDENTITY_URL", "").strip().rstrip("/")
+    if not identity_base:
+        central_login = _os.environ.get("CENTRAL_LOGIN_URL", "").strip()
+        if central_login:
+            parts = _urlsplit(central_login)
+            if parts.scheme and parts.netloc:
+                identity_base = f"{parts.scheme}://{parts.netloc}/identity"
+    if not identity_base:
+        return ""
+    try:
+        async with _httpx.AsyncClient(
+            timeout=10,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; am-qa-portal/1.0; +https://asrax.in)"
+            },
+        ) as http:
+            resp = await http.post(
+                f"{identity_base}/auth/handoff/exchange",
+                json={"code": code},
+            )
+        if resp.status_code != 200:
+            return ""
+        token = resp.json().get("access_token")
+        return token.strip() if isinstance(token, str) else ""
+    except Exception:
+        return ""
+
+
 @app.post("/api/v1/auth/central-session")
 async def qa_portal_central_session(request: Request) -> dict:
     """Accept an AM Central token (or one-time handoff code) and open a QA session."""
@@ -807,14 +840,18 @@ async def qa_portal_central_session(request: Request) -> dict:
     handoff = body.get("handoff")
     access_token = body.get("access_token") or body.get("token") or ""
     if isinstance(handoff, str) and handoff.strip():
+        code = handoff.strip()
         now = _time.time()
         _purge_expired_handoffs(now)
-        entry = _CENTRAL_HANDOFFS.pop(handoff.strip(), None)
-        if entry is None:
-            raise HTTPException(
-                status_code=401, detail="Invalid or expired AM handoff code"
-            )
-        access_token, _ = entry
+        entry = _CENTRAL_HANDOFFS.pop(code, None)
+        if entry is not None:
+            access_token, _ = entry
+        else:
+            access_token = await _exchange_identity_handoff(code)
+            if not access_token:
+                raise HTTPException(
+                    status_code=401, detail="Invalid or expired AM handoff code"
+                )
     elif isinstance(access_token, str) and access_token.strip():
         access_token = access_token.strip()
     else:
