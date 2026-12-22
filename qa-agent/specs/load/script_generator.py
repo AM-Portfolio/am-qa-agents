@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 
@@ -17,8 +18,10 @@ def generate_k6_script(
     max_samples: int = 500,
     trace_body_max: int = 8000,
     progress_url: str | None = None,
+    request_timeout: str | None = None,
 ) -> str:
     apis_literal = json.dumps(apis)
+    timeout = (request_timeout or os.getenv("SPT_K6_REQUEST_TIMEOUT") or "60s").strip() or "60s"
     opts_lines = [f"  vus: {vus},"]
     if iterations is not None:
         opts_lines.append(f"  iterations: {iterations},")
@@ -39,6 +42,7 @@ const TRACE_BODY_MAX = {trace_body_max};
 const BASE_URL = (__ENV.POC_BASE_URL || __ENV.POC_TARGET_URL || '').replace(/\\/$/, '');
 const PROGRESS_URL = __ENV.SPT_PROGRESS_URL || {json.dumps(progress_url or "")};
 const SAMPLE_URL = __ENV.SPT_SAMPLE_URL || '';
+const REQUEST_TIMEOUT = __ENV.SPT_K6_REQUEST_TIMEOUT || {json.dumps(timeout)};
 const TOTAL_ITERS = {iterations if iterations is not None else "null"};
 
 function safeId(id) {{
@@ -167,19 +171,36 @@ function buildUrl(api) {{
   return url;
 }}
 
+function hasHeaderIgnoreCase(headers, name) {{
+  const needle = String(name || '').toLowerCase();
+  return Object.keys(headers || {{}}).some((k) => String(k).toLowerCase() === needle);
+}}
+
 function doRequest(api) {{
   const url = buildUrl(api);
   const tags = {{ api_id: api.id, name: api.name }};
+  const method = String(api.method || 'GET').toUpperCase();
+  const headers = Object.assign({{}}, api.headers || {{}});
+  const rawBody = api.body;
+  const hasBody = rawBody !== null && rawBody !== undefined;
+  const body = hasBody
+    ? (typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody))
+    : undefined;
+  if (
+    hasBody &&
+    (method === 'POST' || method === 'PUT' || method === 'PATCH') &&
+    !hasHeaderIgnoreCase(headers, 'content-type')
+  ) {{
+    headers['Content-Type'] = 'application/json';
+  }}
   const params = {{
-    headers: api.headers || {{}},
+    headers,
     tags,
-    // Fail hung backends before k6's 60s default so release smoke finishes faster.
-    timeout: '30s',
+    timeout: REQUEST_TIMEOUT,
   }};
   const start = Date.now();
   let res;
-  const body = api.body != null ? api.body : undefined;
-  switch (api.method) {{
+  switch (method) {{
     case 'POST':
       res = http.post(url, body, params);
       break;

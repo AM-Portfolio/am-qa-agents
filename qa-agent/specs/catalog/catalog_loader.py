@@ -1481,6 +1481,21 @@ def resolve_api(api: dict[str, Any], ctx: dict[str, str], env_ctx: dict[str, str
     token = str(env_ctx.get("SPT_AUTH_TOKEN") or "").strip()
     if token and not any(str(k).lower() == "authorization" for k in headers):
         headers["Authorization"] = token
+    resolved["method"] = str(api.get("method", "GET")).upper()
+    raw_body = api.get("body")
+    if raw_body is not None:
+        if isinstance(raw_body, (dict, list)):
+            resolved["body"] = _substitute(json.dumps(raw_body), ctx, env_ctx)
+        else:
+            resolved["body"] = _substitute(str(raw_body), ctx, env_ctx)
+    else:
+        resolved["body"] = None
+    if (
+        resolved["method"] in {"POST", "PUT", "PATCH"}
+        and resolved["body"] is not None
+        and not any(str(k).lower() == "content-type" for k in headers)
+    ):
+        headers["Content-Type"] = "application/json"
     resolved["headers"] = headers
     query: dict[str, str] = {}
     for k, v in (api.get("query") or {}).items():
@@ -1488,11 +1503,6 @@ def resolve_api(api: dict[str, Any], ctx: dict[str, str], env_ctx: dict[str, str
         if val:
             query[str(k)] = val
     resolved["query"] = query
-    if api.get("body") is not None:
-        resolved["body"] = _substitute(str(api["body"]), ctx, env_ctx)
-    else:
-        resolved["body"] = None
-    resolved["method"] = str(api.get("method", "GET")).upper()
     resolved["checks"] = list(api.get("checks") or ["status_2xx"])
     return resolved
 

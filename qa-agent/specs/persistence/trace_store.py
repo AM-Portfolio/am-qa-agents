@@ -388,6 +388,14 @@ async def capture_traces_http(
             headers = dict(api.get("headers") or {})
             method = str(api.get("method", "GET")).upper()
             body = api.get("body")
+            if isinstance(body, (dict, list)):
+                body = json.dumps(body)
+            if (
+                method in {"POST", "PUT", "PATCH"}
+                and body is not None
+                and not any(str(k).lower() == "content-type" for k in headers)
+            ):
+                headers["Content-Type"] = "application/json"
             start = time.perf_counter()
             try:
                 response = await client.request(
