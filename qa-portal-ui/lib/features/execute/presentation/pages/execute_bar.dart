@@ -2,6 +2,7 @@ import 'package:am_design_system/am_design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'dart:async';
 
 import '../../../../core/api/friendly_api_error.dart';
 import '../../../../core/di/injection.dart';
@@ -124,8 +125,9 @@ class _ExecuteState {
       calls: calls ?? this.calls,
       runProfile: runProfile ?? this.runProfile,
       reportFormats: reportFormats ?? this.reportFormats,
-      openapiVersion:
-          clearOpenapiVersion ? null : (openapiVersion ?? this.openapiVersion),
+      openapiVersion: clearOpenapiVersion
+          ? null
+          : (openapiVersion ?? this.openapiVersion),
       preset: preset ?? this.preset,
       uiProfile: clearUiProfile ? null : (uiProfile ?? this.uiProfile),
       uiSuite: clearUiSuite ? null : (uiSuite ?? this.uiSuite),
@@ -140,6 +142,148 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
   _ExecuteCubit(this._repo) : super(const _ExecuteState());
 
   final ExecuteRepository _repo;
+
+  static const _modernUiServices = <String>[
+    'am-identity',
+    'am-user-platform',
+    'am-portfolio',
+    'am-market-data',
+    'am-trade-management-service',
+    'am-oms',
+    'am-analysis',
+    'am-news',
+    'am-subscription',
+    'am-document-processor',
+    'am-email-extractor',
+    'am-cloudinary-manager',
+    'am-logging',
+    'am-fin-agent',
+    'am-parser',
+    'am-api-gateway',
+  ];
+
+  Future<List<String>> runModernUiSuite() async {
+    emit(state.copyWith(busy: true, message: 'Preparing service catalogs…'));
+    final prepared = <String, List<String>>{};
+    final skipped = <String>[];
+    final startedRunIds = <String>[];
+    try {
+      for (var i = 0; i < _modernUiServices.length; i++) {
+        final service = _modernUiServices[i];
+        emit(
+          state.copyWith(
+            message:
+                'Preparing $service (${i + 1}/${_modernUiServices.length})…',
+          ),
+        );
+        try {
+          final catalog = await _repo.serviceApiCatalog(
+            service,
+            environment: 'dev',
+          );
+          final catalogSource = '${catalog['source'] ?? ''}'.toLowerCase();
+          final apis = (catalog['apis'] as List? ?? const [])
+              .whereType<Map>()
+              .map(Map<String, dynamic>.from)
+              .toList();
+          if (catalogSource == 'health-fallback') {
+            final reason = '${catalog['openapi_error'] ?? 'OpenAPI unavailable'}'
+                .split('\n')
+                .first;
+            skipped.add('$service (real API catalog unavailable: $reason)');
+            continue;
+          }
+          final safeApis = apis.where((api) {
+            final method = '${api['method'] ?? ''}'.toUpperCase();
+            return method == 'GET';
+          }).toList();
+          final readyIds = <String>[];
+          for (final api in safeApis) {
+            final id = '${api['id'] ?? api['operationId'] ?? ''}'.trim();
+            final method = '${api['method'] ?? 'GET'}'.toUpperCase();
+            final path = '${api['path'] ?? api['url'] ?? ''}'.trim();
+            if (id.isEmpty || path.isEmpty) continue;
+            final built = await _repo.buildSchemaPayload(
+              service: service,
+              apiId: id,
+              method: method,
+              path: path,
+            );
+            final request = built['request'];
+            if (built['ok'] == true && request is Map) {
+              await _repo.saveSchemaPayload(
+                service: service,
+                apiId: id,
+                request: Map<String, dynamic>.from(request),
+              );
+              readyIds.add(id);
+            }
+          }
+          if (readyIds.isEmpty) {
+            skipped.add('$service (no schema-ready GET APIs)');
+          } else {
+            prepared[service] = readyIds;
+          }
+        } catch (e) {
+          skipped.add('$service (${friendlyApiError(e)})');
+        }
+      }
+
+      for (final entry in prepared.entries) {
+        emit(
+          state.copyWith(
+            message:
+                'Starting ${entry.key} (${startedRunIds.length + 1}/${prepared.length})…',
+          ),
+        );
+        try {
+          final payloadSetVersion = await _repo.activePayloadSetVersion(
+            entry.key,
+          );
+          if (payloadSetVersion == null) {
+            skipped.add('${entry.key} (active payload set unavailable)');
+            continue;
+          }
+          final out = await _repo.execute(
+            service: entry.key,
+            audience: 'developer',
+            environment: 'dev',
+            testType: 'k6',
+            vus: 1,
+            calls: 1,
+            profile: 'debug',
+            apiIds: entry.value,
+            payloadSet: '$payloadSetVersion',
+          );
+          final runId = '${out['id'] ?? out['run_id'] ?? ''}'.trim();
+          if (runId.isEmpty) {
+            skipped.add('${entry.key} (run was not created)');
+            continue;
+          }
+          startedRunIds.add(runId);
+          // The backend persists each run before returning. Continue creating the
+          // remaining service runs, then open Runs so in-flight records are visible.
+        } catch (e) {
+          skipped.add('${entry.key} (${friendlyApiError(e)})');
+        }
+      }
+      final summary =
+          'Started ${startedRunIds.length} service runs'
+          '${skipped.isEmpty ? '' : ' · ${skipped.length} skipped'}';
+      emit(
+        state.copyWith(
+          busy: false,
+          message: skipped.isEmpty
+              ? summary
+              : '$summary. ${skipped.take(3).join(', ')}',
+        ),
+      );
+      return startedRunIds;
+    } catch (e) {
+      emit(state.copyWith(busy: false, message: friendlyApiError(e)));
+      return startedRunIds;
+    }
+  }
 
   Future<void> boot() async {
     try {
@@ -202,7 +346,9 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
     emit(
       state.copyWith(
         testType: tt.isEmpty ? state.testType : tt,
-        vus: locked ? 1 : (vus is int ? vus : (int.tryParse('$vus') ?? state.vus)),
+        vus: locked
+            ? 1
+            : (vus is int ? vus : (int.tryParse('$vus') ?? state.vus)),
         calls: locked
             ? 1
             : (iters is int ? iters : (int.tryParse('$iters') ?? state.calls)),
@@ -227,21 +373,51 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
 
   void applyPreset(String preset) {
     if (state.audienceLocked) {
-      emit(state.copyWith(preset: preset, vus: 1, calls: 1, message: 'Audience locked to 1×1'));
+      emit(
+        state.copyWith(
+          preset: preset,
+          vus: 1,
+          calls: 1,
+          message: 'Audience locked to 1×1',
+        ),
+      );
       return;
     }
     switch (preset) {
       case 'smoke':
-        emit(state.copyWith(preset: preset, vus: 1, calls: 5, runProfile: 'debug'));
+        emit(
+          state.copyWith(preset: preset, vus: 1, calls: 5, runProfile: 'debug'),
+        );
         break;
       case 'load':
-        emit(state.copyWith(preset: preset, vus: 10, calls: 50, runProfile: 'load'));
+        emit(
+          state.copyWith(
+            preset: preset,
+            vus: 10,
+            calls: 50,
+            runProfile: 'load',
+          ),
+        );
         break;
       case '20u-50':
-        emit(state.copyWith(preset: preset, vus: 20, calls: 50, runProfile: 'load'));
+        emit(
+          state.copyWith(
+            preset: preset,
+            vus: 20,
+            calls: 50,
+            runProfile: 'load',
+          ),
+        );
         break;
       case 'stress':
-        emit(state.copyWith(preset: preset, vus: 50, calls: 200, runProfile: 'load'));
+        emit(
+          state.copyWith(
+            preset: preset,
+            vus: 50,
+            calls: 200,
+            runProfile: 'load',
+          ),
+        );
         break;
       default:
         emit(state.copyWith(preset: 'custom'));
@@ -267,14 +443,16 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
     }
   }
 
-  void setReportFormats(List<String> f) => emit(state.copyWith(reportFormats: f));
+  void setReportFormats(List<String> f) =>
+      emit(state.copyWith(reportFormats: f));
   void setOpenapiVersion(String? v) =>
       emit(state.copyWith(openapiVersion: v, clearOpenapiVersion: v == null));
   void setUiProfile(String? v) =>
       emit(state.copyWith(uiProfile: v, clearUiProfile: v == null));
   void setUiSuite(String? v) =>
       emit(state.copyWith(uiSuite: v, clearUiSuite: v == null));
-  void setSelectedApis(Set<String> ids) => emit(state.copyWith(selectedApiIds: ids));
+  void setSelectedApis(Set<String> ids) =>
+      emit(state.copyWith(selectedApiIds: ids));
 
   Future<String?> run({String? service, String? environment}) async {
     final id = state.configId;
@@ -300,7 +478,9 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
         uiSuite: state.uiSuite,
         reportFormats: state.reportFormats,
         // Empty selection = all OpenAPI APIs for the bound service.
-        apiIds: state.selectedApiIds.isEmpty ? null : state.selectedApiIds.toList(),
+        apiIds: state.selectedApiIds.isEmpty
+            ? null
+            : state.selectedApiIds.toList(),
         openapiVersion: state.openapiVersion,
       );
       final runId = '${out['id'] ?? out['run_id'] ?? ''}';
@@ -354,7 +534,9 @@ class _ExecuteBarView extends StatelessWidget {
         return StatefulBuilder(
           builder: (ctx, setLocal) {
             return AlertDialog(
-              title: Text('Pick APIs (${selected.length}/${state.catalogApis.length})'),
+              title: Text(
+                'Pick APIs (${selected.length}/${state.catalogApis.length})',
+              ),
               content: SizedBox(
                 width: 520,
                 height: 420,
@@ -367,9 +549,12 @@ class _ExecuteBarView extends StatelessWidget {
                             selected
                               ..clear()
                               ..addAll(
-                                state.catalogApis.map(
-                                  (a) => '${a['id'] ?? a['operationId'] ?? ''}',
-                                ).where((e) => e.isNotEmpty),
+                                state.catalogApis
+                                    .map(
+                                      (a) =>
+                                          '${a['id'] ?? a['operationId'] ?? ''}',
+                                    )
+                                    .where((e) => e.isNotEmpty),
                               );
                           }),
                           child: const Text('Select all'),
@@ -408,8 +593,14 @@ class _ExecuteBarView extends StatelessWidget {
                 ),
               ),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Apply')),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Apply'),
+                ),
               ],
             );
           },
@@ -441,11 +632,11 @@ class _ExecuteBarView extends StatelessWidget {
                       children: [
                         Text(
                           'Execute',
-                          style:
-                              Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    color: context.colors.actionPrimaryBg,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(
+                                color: context.colors.actionPrimaryBg,
+                                fontWeight: FontWeight.w700,
+                              ),
                         ),
                         const SizedBox(width: 8),
                         Chip(
@@ -465,7 +656,7 @@ class _ExecuteBarView extends StatelessWidget {
                         const SizedBox(width: 8),
                         _dd(
                           context: context,
-                          width: 300,
+                          width: 240,
                           menuMaxWidth: 420,
                           label: 'Config',
                           value: state.configId,
@@ -481,13 +672,14 @@ class _ExecuteBarView extends StatelessWidget {
                           ],
                           onChanged: state.busy
                               ? null
-                              : (v) =>
-                                  context.read<_ExecuteCubit>().selectConfig(v),
+                              : (v) => context
+                                    .read<_ExecuteCubit>()
+                                    .selectConfig(v),
                         ),
                         const SizedBox(width: 8),
                         _dd(
                           context: context,
-                          width: 136,
+                          width: 110,
                           label: 'Preset',
                           value: state.preset,
                           items: const [
@@ -516,16 +708,16 @@ class _ExecuteBarView extends StatelessWidget {
                               ? null
                               : (v) {
                                   if (v != null) {
-                                    context
-                                        .read<_ExecuteCubit>()
-                                        .applyPreset(v);
+                                    context.read<_ExecuteCubit>().applyPreset(
+                                      v,
+                                    );
                                   }
                                 },
                         ),
                         const SizedBox(width: 8),
                         _dd(
                           context: context,
-                          width: 130,
+                          width: 110,
                           label: 'Runner',
                           value: state.testType,
                           items: const [
@@ -546,16 +738,16 @@ class _ExecuteBarView extends StatelessWidget {
                               ? null
                               : (v) {
                                   if (v != null) {
-                                    context
-                                        .read<_ExecuteCubit>()
-                                        .setTestType(v);
+                                    context.read<_ExecuteCubit>().setTestType(
+                                      v,
+                                    );
                                   }
                                 },
                         ),
                         const SizedBox(width: 8),
                         _dd(
                           context: context,
-                          width: 112,
+                          width: 100,
                           label: 'Intensity',
                           value: state.runProfile,
                           items: const [
@@ -572,16 +764,16 @@ class _ExecuteBarView extends StatelessWidget {
                               ? null
                               : (v) {
                                   if (v != null) {
-                                    context
-                                        .read<_ExecuteCubit>()
-                                        .setRunProfile(v);
+                                    context.read<_ExecuteCubit>().setRunProfile(
+                                      v,
+                                    );
                                   }
                                 },
                         ),
                         const SizedBox(width: 8),
                         SizedBox(
                           width: 68,
-                          height: 36,
+                          height: 48,
                           child: TextFormField(
                             key: ValueKey('vus-${state.vus}'),
                             initialValue: '${state.vus}',
@@ -609,7 +801,7 @@ class _ExecuteBarView extends StatelessWidget {
                         const SizedBox(width: 8),
                         SizedBox(
                           width: 72,
-                          height: 36,
+                          height: 48,
                           child: TextFormField(
                             key: ValueKey('calls-${state.calls}'),
                             initialValue: '${state.calls}',
@@ -640,14 +832,16 @@ class _ExecuteBarView extends StatelessWidget {
                             height: 36,
                             child: OutlinedButton(
                               style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: AppRadii.input,
                                 ),
                               ),
-                              onPressed:
-                                  state.busy ? null : () => _pickApis(context),
+                              onPressed: state.busy
+                                  ? null
+                                  : () => _pickApis(context),
                               child: Text(
                                 state.selectedApiIds.isEmpty
                                     ? 'APIs: all'
@@ -672,15 +866,17 @@ class _ExecuteBarView extends StatelessWidget {
                               for (final id in state.flowIds)
                                 DropdownMenuItem(
                                   value: id,
-                                  child:
-                                      Text(id, overflow: TextOverflow.ellipsis),
+                                  child: Text(
+                                    id,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                             ],
                             onChanged: state.busy
                                 ? null
                                 : (v) => context
-                                    .read<_ExecuteCubit>()
-                                    .setUiProfile(v),
+                                      .read<_ExecuteCubit>()
+                                      .setUiProfile(v),
                           ),
                           const SizedBox(width: 8),
                           _dd(
@@ -706,8 +902,9 @@ class _ExecuteBarView extends StatelessWidget {
                             ],
                             onChanged: state.busy
                                 ? null
-                                : (v) =>
-                                    context.read<_ExecuteCubit>().setUiSuite(v),
+                                : (v) => context
+                                      .read<_ExecuteCubit>()
+                                      .setUiSuite(v),
                           ),
                         ],
                         const SizedBox(width: 8),
@@ -715,8 +912,9 @@ class _ExecuteBarView extends StatelessWidget {
                           height: 36,
                           child: FilledButton.icon(
                             style: FilledButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 14),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: AppRadii.input,
                               ),
@@ -728,11 +926,13 @@ class _ExecuteBarView extends StatelessWidget {
                                     final loc = GoRouterState.of(context).uri;
                                     String? routeService;
                                     final path = loc.path;
-                                    final m = RegExp(r'^/services/([^/]+)')
-                                        .firstMatch(path);
+                                    final m = RegExp(
+                                      r'^/services/([^/]+)',
+                                    ).firstMatch(path);
                                     if (m != null) {
-                                      routeService =
-                                          Uri.decodeComponent(m.group(1)!);
+                                      routeService = Uri.decodeComponent(
+                                        m.group(1)!,
+                                      );
                                     } else {
                                       final spec = loc.queryParameters['spec'];
                                       if (spec != null && spec.isNotEmpty) {
@@ -764,22 +964,39 @@ class _ExecuteBarView extends StatelessWidget {
                             label: const Text('Run'),
                           ),
                         ),
+                        const SizedBox(width: 6),
+                        OutlinedButton.icon(
+                          onPressed: state.busy
+                              ? null
+                              : () async {
+                                  final ids = await context
+                                      .read<_ExecuteCubit>()
+                                      .runModernUiSuite();
+                                  if (context.mounted && ids.isNotEmpty) {
+                                    context.go('/runs');
+                                  }
+                                },
+                          icon: const Icon(Icons.playlist_play, size: 18),
+                          label: const Text('Modern UI SPT'),
+                        ),
                         if (state.lastRunId != null) ...[
                           const SizedBox(width: 8),
                           SizedBox(
                             height: 36,
                             child: OutlinedButton.icon(
                               style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: AppRadii.input,
                                 ),
                               ),
                               onPressed: state.busy
                                   ? null
-                                  : () =>
-                                      context.read<_ExecuteCubit>().stopLast(),
+                                  : () => context
+                                        .read<_ExecuteCubit>()
+                                        .stopLast(),
                               icon: const Icon(Icons.stop, size: 16),
                               label: const Text('Stop'),
                             ),
@@ -811,8 +1028,8 @@ class _ExecuteBarView extends StatelessWidget {
                     Text(
                       state.message!,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: context.colors.textSecondary,
-                          ),
+                        color: context.colors.textSecondary,
+                      ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),

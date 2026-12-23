@@ -1490,7 +1490,17 @@ def build_env_ctx(config: dict[str, Any]) -> dict[str, str]:
 def resolve_api(api: dict[str, Any], ctx: dict[str, str], env_ctx: dict[str, str]) -> dict[str, Any]:
     resolved = dict(api)
     resolved["name"] = _substitute(str(api.get("name", api.get("id", ""))), ctx, env_ctx)
-    resolved["path"] = _substitute(str(api.get("path", "/")), ctx, env_ctx)
+    path = _norm_api_path(_substitute(str(api.get("path", "/")), ctx, env_ctx))
+    # Some service OpenAPI documents publish a server URL with the ingress
+    # prefix and repeat that same prefix on every operation path. The runner
+    # joins BASE_URL + path, so remove only the duplicated leading prefix.
+    from urllib.parse import urlparse
+
+    base_path = urlparse(str(ctx.get("target_url") or "")).path.rstrip("/")
+    if base_path and (path == base_path or path.startswith(base_path + "/")):
+        path = path[len(base_path) :] or "/"
+        path = _norm_api_path(path)
+    resolved["path"] = path
     path_params = _substitute_value(api.get("path_params") or {}, ctx, env_ctx)
     resolved["path_params"] = path_params
     resolved_path = resolved["path"]

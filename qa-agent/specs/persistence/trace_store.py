@@ -347,7 +347,17 @@ def save_traces_file(path: Path, rows: list[dict[str, Any]]) -> None:
     path.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
 
 
-def _checks_passed(status: int, checks: list[str] | None) -> bool:
+MAX_RESPONSE_TIME_MS = 3000
+
+
+def _request_path(api: dict[str, Any]) -> str:
+    """Return a concrete path when the catalog resolved OpenAPI parameters."""
+    return str(api.get("resolved_path") or api.get("path") or "/")
+
+
+def _checks_passed(
+    status: int, checks: list[str] | None, duration_ms: float | None = None
+) -> bool:
     rules = checks or ["status_2xx"]
     for rule in rules:
         if rule == "status_2xx":
@@ -362,7 +372,7 @@ def _checks_passed(status: int, checks: list[str] | None) -> bool:
                 continue
             if status != int(suffix):
                 return False
-    return True
+    return duration_ms is None or duration_ms <= MAX_RESPONSE_TIME_MS
 
 
 async def capture_traces_http(
@@ -370,7 +380,7 @@ async def capture_traces_http(
     apis: list[dict[str, Any]],
     *,
     body_max: int = 8000,
-    timeout: float = 30.0,
+    timeout: float = 3.0,
 ) -> list[dict[str, Any]]:
     """Fetch each API once after k6 to store request/response traces (debug profile)."""
     import time
@@ -382,7 +392,7 @@ async def capture_traces_http(
     async with httpx.AsyncClient(timeout=timeout) as client:
         for api in apis:
             aid = str(api.get("id", ""))
-            path = str(api.get("path", "/"))
+            path = _request_path(api)
             url = root + path
             params = api.get("query") or {}
             headers = dict(api.get("headers") or {})
@@ -401,7 +411,9 @@ async def capture_traces_http(
                 text = response.text
                 if len(text) > body_max:
                     text = text[:body_max] + "…[truncated]"
-                passed = _checks_passed(response.status_code, api.get("checks"))
+                passed = _checks_passed(
+                    response.status_code, api.get("checks"), duration_ms
+                )
                 traces.append(
                     {
                         "api_id": aid,

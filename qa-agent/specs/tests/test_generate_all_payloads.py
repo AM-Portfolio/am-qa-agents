@@ -32,6 +32,37 @@ def test_resolve_api_keeps_json_types_and_resolves_path_query_and_body():
     assert api["headers"]["Content-Type"] == "application/json"
 
 
+@pytest.mark.parametrize(
+    ("target_url", "openapi_path", "expected_path"),
+    [
+        (
+            "https://am-dev.asrax.in/subscriptions",
+            "/subscriptions/me",
+            "/me",
+        ),
+        (
+            "https://am-dev.asrax.in/v1/cloudinary",
+            "/v1/cloudinary/resources/{*publicId}",
+            "/resources/{*publicId}",
+        ),
+        (
+            "https://am-dev.asrax.in/v1/user-platform",
+            "/v1/user-platform/ai/sessions/{session_id}",
+            "/ai/sessions/{session_id}",
+        ),
+    ],
+)
+def test_resolve_api_strips_duplicated_ingress_prefix(
+    target_url: str, openapi_path: str, expected_path: str
+):
+    api = resolve_api(
+        {"id": "sample", "method": "GET", "path": openapi_path},
+        {"target_url": target_url},
+        {},
+    )
+    assert api["path"] == expected_path
+
+
 def test_resolved_path_substitutes_path_params():
     path = _resolved_path_from_request(
         {
