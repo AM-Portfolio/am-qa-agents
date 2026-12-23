@@ -162,6 +162,24 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
     'am-api-gateway',
   ];
 
+  Future<bool> _waitForRunSlot(String service) async {
+    // QA Dev currently caps the worker at three concurrent SPT runs.
+    for (var attempt = 0; attempt < 600; attempt++) {
+      final running = await _repo.runningRunCount();
+      if (running < 3) return true;
+      if (attempt % 5 == 0) {
+        emit(
+          state.copyWith(
+            message:
+                'Waiting for a Dev run slot for $service ($running/3 active)…',
+          ),
+        );
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    return false;
+  }
+
   Future<List<String>> runModernUiSuite() async {
     emit(state.copyWith(busy: true, message: 'Preparing service catalogs…'));
     final prepared = <String, List<String>>{};
@@ -244,18 +262,34 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
             skipped.add('${entry.key} (active payload set unavailable)');
             continue;
           }
-          final out = await _repo.execute(
-            service: entry.key,
-            audience: 'developer',
-            environment: 'dev',
-            testType: 'k6',
-            vus: 1,
-            calls: 1,
-            profile: 'debug',
-            apiIds: entry.value,
-            payloadSet: '$payloadSetVersion',
-          );
-          final runId = '${out['id'] ?? out['run_id'] ?? ''}'.trim();
+          Map<String, dynamic>? out;
+          for (var attempt = 0; attempt < 3; attempt++) {
+            if (!await _waitForRunSlot(entry.key)) {
+              throw StateError('Timed out waiting for a Dev run slot');
+            }
+            try {
+              out = await _repo.execute(
+                service: entry.key,
+                audience: 'developer',
+                environment: 'dev',
+                testType: 'k6',
+                vus: 1,
+                calls: 1,
+                profile: 'debug',
+                apiIds: entry.value,
+                payloadSet: '$payloadSetVersion',
+              );
+              break;
+            } catch (e) {
+              final message = '$e'.toLowerCase();
+              final capacityError =
+                  message.contains('too many concurrent runs') ||
+                  message.contains('429');
+              if (!capacityError || attempt == 2) rethrow;
+              await Future<void>.delayed(const Duration(seconds: 2));
+            }
+          }
+          final runId = '${out?['id'] ?? out?['run_id'] ?? ''}'.trim();
           if (runId.isEmpty) {
             skipped.add('${entry.key} (run was not created)');
             continue;

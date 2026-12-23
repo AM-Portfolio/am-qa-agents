@@ -86,6 +86,15 @@ class ExecuteRepository {
     return int.tryParse('$value');
   }
 
+  Future<int> runningRunCount() async {
+    final res = await _api.get(
+      '/api/runs',
+      query: {'status': 'running', 'limit': 1},
+    );
+    final rows = mapList(res.data, keys: const ['runs', 'items']);
+    return asTotal(res.data, fallback: rows.length);
+  }
+
   Future<List<String>> openapiVersions(String service) async {
     final res = await _api.get('/api/catalog/$service/openapi/versions');
     final data = asMap(res.data);
