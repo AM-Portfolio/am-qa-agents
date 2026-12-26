@@ -298,8 +298,10 @@ def spt_generate_all_payloads(
     try_each: bool = True,
     write_back: bool = True,
     allow_llm: bool = True,
-    prefer_stored: bool = True,
+    prefer_stored: bool = False,
     max_attempts: int = 3,
+    payload_set_version: Optional[int] = None,
+    variables: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Batch prepare working payloads for all Specs OpenAPI APIs of a service."""
     import asyncio
@@ -315,6 +317,8 @@ def spt_generate_all_payloads(
         allow_llm=allow_llm,
         prefer_stored=prefer_stored,
         max_attempts=max_attempts,
+        payload_set_version=payload_set_version,
+        variables=variables or {},
     )
     try:
         asyncio.get_running_loop()

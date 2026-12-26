@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -539,4 +540,16 @@ def execute_run_sync(
         triggered_by=triggered_by,
         wait=wait,
     )
-    return asyncio.run(execute_run(body, caller=caller or Caller(role="agent")))
+    async def _execute() -> dict[str, Any]:
+        return await execute_run(body, caller=caller or Caller(role="agent"))
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_execute())
+
+    # MCP tool dispatch can already be inside an event loop. Keep this sync
+    # compatibility wrapper safe by running its coroutine on a dedicated loop
+    # in another thread instead of calling asyncio.run() on the active loop.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, _execute()).result()

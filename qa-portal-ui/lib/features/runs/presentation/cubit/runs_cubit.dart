@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/api/friendly_api_error.dart';
 import '../../data/runs_repository.dart';
 
 class RunsState extends Equatable {
@@ -146,7 +147,7 @@ class RunsCubit extends Cubit<RunsState> {
         ),
       );
     } catch (e) {
-      emit(state.copyWith(loading: false, error: e.toString()));
+      emit(state.copyWith(loading: false, error: friendlyApiError(e)));
     }
   }
 }

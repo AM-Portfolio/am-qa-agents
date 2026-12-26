@@ -36,6 +36,7 @@ const CAPTURE_FAILURES = {'true' if capture_failures else 'false'};
 const CAPTURE_ALL = {'true' if capture_all_calls else 'false'};
 const MAX_SAMPLES = {int(max_samples)};
 const TRACE_BODY_MAX = {trace_body_max};
+const MAX_RESPONSE_TIME_MS = 3000;
 const BASE_URL = (__ENV.POC_BASE_URL || __ENV.POC_TARGET_URL || '').replace(/\\/$/, '');
 const PROGRESS_URL = __ENV.SPT_PROGRESS_URL || {json.dumps(progress_url or "")};
 const SAMPLE_URL = __ENV.SPT_SAMPLE_URL || '';
@@ -64,7 +65,7 @@ export const options = {{
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)'],
 }};
 
-function runCheck(res, checks) {{
+function runCheck(res, checks, durationMs) {{
   const rules = checks && checks.length ? checks : ['status_2xx'];
   let ok = true;
   for (const rule of rules) {{
@@ -77,6 +78,10 @@ function runCheck(res, checks) {{
       ok = check(res, {{ [`status ${{code}}`]: (r) => r.status === code }}) && ok;
     }}
   }}
+  ok = check(
+    {{ duration_ms: durationMs }},
+    {{ 'response <= 3000ms': (r) => r.duration_ms <= MAX_RESPONSE_TIME_MS }}
+  ) && ok;
   return ok;
 }}
 
@@ -158,7 +163,10 @@ function reportProgress(payload) {{
 }}
 
 function buildUrl(api) {{
-  let url = BASE_URL + api.path;
+  // `path` is the OpenAPI template; `resolved_path` contains generated
+  // schema-valid path parameters. Prefer the latter so template parameters never
+  // reaches a service as a literal placeholder.
+  let url = BASE_URL + (api.resolved_path || api.path);
   const q = api.query || {{}};
   const keys = Object.keys(q);
   if (keys.length) {{
@@ -173,8 +181,8 @@ function doRequest(api) {{
   const params = {{
     headers: api.headers || {{}},
     tags,
-    // Fail hung backends before k6's 60s default so release smoke finishes faster.
-    timeout: '30s',
+    // The service contract is a 3-second response ceiling.
+    timeout: '3s',
   }};
   const start = Date.now();
   let res;
@@ -196,7 +204,7 @@ function doRequest(api) {{
       res = http.get(url, params);
   }}
   const durationMs = Date.now() - start;
-  const passed = runCheck(res, api.checks);
+  const passed = runCheck(res, api.checks, durationMs);
   if (sptDur[api.id]) sptDur[api.id].add(durationMs);
   if (sptHttp[api.id]) sptHttp[api.id].add(res.status);
   if (sptReqs[api.id]) sptReqs[api.id].add(1);
