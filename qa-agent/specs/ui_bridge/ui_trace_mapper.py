@@ -123,7 +123,7 @@ def _action_by_step(action_log: list[dict[str, Any]]) -> dict[str, list[dict[str
     return by
 
 
-def map_status_to_traces(
+def _map_status_to_traces_impl(
     status: dict[str, Any],
     *,
     report: dict[str, Any] | None = None,
@@ -438,3 +438,79 @@ def agent_status_passed(status: dict[str, Any]) -> bool:
     ):
         return True
     return False
+
+
+def attach_node_ids(
+    traces: list[dict[str, Any]],
+    nodes: list[dict[str, Any]],
+) -> int:
+    """Stamp `node_id` on ui_step traces. Returns how many traces were attributed.
+
+    Order of attribution (never guesses when it cannot be sure):
+      1. trace already has a node_id -> kept
+      2. trace `name` equals a node id/label (case-insensitive, unique) -> that node
+      3. if every remaining trace maps 1:1 onto the remaining nodes by call_index
+         order (same count) -> positional
+    Otherwise traces keep node_id=None and `node_id_mapped=False`.
+    `call_index` is never modified (backward compatible).
+    """
+    by_key: dict[str, str] = {}
+    dup: set[str] = set()
+    for n in nodes:
+        nid = str(n.get("id") or "")
+        for key in {nid.lower(), str(n.get("label") or "").strip().lower()}:
+            if not key:
+                continue
+            if key in by_key and by_key[key] != nid:
+                dup.add(key)
+            by_key[key] = nid
+    used: set[str] = set()
+    mapped = 0
+    pending: list[dict[str, Any]] = []
+    ordered = sorted(
+        (t for t in traces if isinstance(t, dict) and t.get("kind", "ui_step") == "ui_step"),
+        key=lambda t: int(t.get("call_index") or 0),
+    )
+    for t in ordered:
+        if t.get("node_id"):
+            used.add(str(t["node_id"]))
+            mapped += 1
+            continue
+        key = str(t.get("name") or "").strip().lower()
+        nid = by_key.get(key) if key and key not in dup else None
+        if nid and nid not in used:
+            t["node_id"] = nid
+            used.add(nid)
+            mapped += 1
+        else:
+            pending.append(t)
+    free = [n for n in nodes if str(n.get("id") or "") not in used]
+    if pending and len(pending) == len(free):
+        for t, n in zip(pending, free):
+            t["node_id"] = str(n.get("id"))
+            mapped += 1
+        pending = []
+    for t in pending:
+        t.setdefault("node_id", None)
+        t["node_id_mapped"] = False
+    return mapped
+
+
+def map_status_to_traces(
+    status: dict[str, Any],
+    *,
+    report: dict[str, Any] | None = None,
+    profile: str | None = None,
+    nodes: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    """Same as before; when `nodes` is given each ui_step trace also gets `node_id`."""
+    traces, index, summary = _map_status_to_traces_impl(
+        status, report=report, profile=profile
+    )
+    if nodes:
+        attach_node_ids(traces, nodes)
+        by_api = {t.get("api_id"): t.get("node_id") for t in traces if t.get("node_id")}
+        for row in index:
+            if isinstance(row, dict) and row.get("api_id") in by_api:
+                row["node_id"] = by_api[row["api_id"]]
+    return traces, index, summary

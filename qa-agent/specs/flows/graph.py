@@ -33,7 +33,14 @@ def build_graph(flow_id: str) -> dict[str, Any] | None:
         }
     ]
     for i, n in enumerate(raw_nodes):
-        path_hint = (
+        cfg = n.get("config") if isinstance(n.get("config"), dict) else None
+        ui_hint = ""
+        if cfg:
+            ui_hint = str(
+                cfg.get("url") or cfg.get("selector") or cfg.get("flow_id")
+                or cfg.get("expected") or cfg.get("name") or ""
+            )
+        path_hint = ui_hint or (
             n.get("exact_path")
             or n.get("path")
             or n.get("path_contains")
@@ -51,7 +58,11 @@ def build_graph(flow_id: str) -> dict[str, Any] | None:
                 "label": step_label,
                 "kind": n.get("kind") or "call_tool",
                 "service": n.get("service"),
-                "method": (n.get("method") or "get").upper(),
+                "method": (
+                    "STEP"
+                    if str(n.get("kind") or "").startswith("ui_")
+                    else (n.get("method") or "get").upper()
+                ),
                 "path": path_hint,
                 "optional": bool(n.get("optional")),
                 "auth": bool(n.get("auth") or n.get("uses_spt_auth_creds")),
@@ -62,6 +73,7 @@ def build_graph(flow_id: str) -> dict[str, Any] | None:
                 "path_params": n.get("path_params"),
                 "credential_id": n.get("credential_id"),
                 "flow_id": n.get("flow_id"),
+                "config": cfg,
                 "order": i + 1,
                 "x": 40 + (i + 1) * 280,
                 "y": 160 + (40 if i % 2 else 0),

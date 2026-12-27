@@ -10,6 +10,7 @@ from typing import Any
 from specs import env_urls
 from specs.flows.catalog import get_flow
 from specs.flows.graph import MANUAL_TRIGGER_ID
+from specs.flows.node_kinds import is_ui_kind, runtime_kind, ui_groups
 from specs.flows import executions as ex_store
 from specs.security.credential_store import resolve_credential
 
@@ -741,6 +742,12 @@ def _run_sync(execution_id: str) -> None:
     )
     passed += 1
 
+    ui_group_of: dict[str, list[dict[str, Any]]] = {}
+    for _g in ui_groups(ordered):
+        for _n in _g:
+            ui_group_of[str(_n["id"])] = _g
+    ui_results: dict[str, dict[str, Any]] = {}
+
     for node in ordered:
         if ex_store.stop_requested(execution_id):
             ex_store.append_event(
@@ -758,7 +765,7 @@ def _run_sync(execution_id: str) -> None:
         step_id = nid.split("::")[-1]
         step = dict(node)
         step["id"] = step_id
-        kind = str(node.get("kind") or "call_tool")
+        kind = runtime_kind(node.get("kind"))
 
         ex_store.append_event(
             execution_id,
@@ -785,6 +792,52 @@ def _run_sync(execution_id: str) -> None:
                     "http_status": None,
                     "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
                     "label": "Manual Trigger",
+                },
+            )
+            continue
+
+        if is_ui_kind(kind) or kind == "subflow":
+            if kind == "subflow":
+                res = {
+                    "status": "fail",
+                    "error": "subflow execution is not implemented yet",
+                    "duration_ms": 0,
+                    "scope": "node",
+                }
+            else:
+                if nid not in ui_results:
+                    from specs.flows.ui_executor import run_ui_group_sync
+
+                    ui_results.update(
+                        run_ui_group_sync(
+                            ui_group_of[nid], doc=doc, variables=merged_vars
+                        )
+                    )
+                res = ui_results[nid]
+            status = res["status"]
+            if status == "fail" and optional:
+                status = "skipped"
+            elif status == "fail":
+                failures.append(nid)
+            else:
+                passed += 1
+            ex_store.append_event(
+                execution_id,
+                {
+                    "type": "node_finished",
+                    "node_id": nid,
+                    "kind": kind,
+                    "status": status,
+                    "http_status": None,
+                    "duration_ms": res.get("duration_ms") or round(
+                        (time.perf_counter() - t0) * 1000, 1
+                    ),
+                    "error": res.get("error"),
+                    "evidence_scope": res.get("scope"),
+                    "ui_test_id": res.get("test_id"),
+                    "screenshot_url": res.get("screenshot_url"),
+                    "trace": (res.get("traces") or [None])[0],
+                    "label": node.get("label") or step_id,
                 },
             )
             continue
@@ -1144,7 +1197,7 @@ def _invoke_single_node(
     step_id = nid.split("::")[-1]
     step = dict(node)
     step["id"] = step_id
-    kind = str(node.get("kind") or "call_tool")
+    kind = runtime_kind(node.get("kind"))
     svc = str(node.get("service") or "")
     tool = _resolve_tool(tools, step)
 
@@ -1345,7 +1398,7 @@ def quick_test_node(
     node = _find_node(doc, node_id)
     if not node:
         raise ValueError(f"node not found: {node_id}")
-    kind = str(node.get("kind") or "call_tool")
+    kind = runtime_kind(node.get("kind"))
     if kind == "manual_trigger" or str(node.get("id")) == MANUAL_TRIGGER_ID:
         return {
             "ok": True,
@@ -1355,6 +1408,22 @@ def quick_test_node(
             "request": None,
             "response": {"note": "Manual Trigger — use Run for full flow"},
             "error": None,
+            "node_id": node_id,
+            "flow_id": flow_id,
+            "env": env_n,
+        }
+    if is_ui_kind(kind) or kind == "subflow":
+        return {
+            "ok": False,
+            "status": "fail",
+            "http_status": None,
+            "duration_ms": 0,
+            "request": None,
+            "response": None,
+            "error": (
+                "quick-test is not available for browser/subflow nodes: "
+                "ui-test-agent runs whole profiles; run the flow instead"
+            ),
             "node_id": node_id,
             "flow_id": flow_id,
             "env": env_n,
