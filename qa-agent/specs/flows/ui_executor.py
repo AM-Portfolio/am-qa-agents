@@ -74,6 +74,48 @@ def _fail_all(group: list[dict[str, Any]], error: str, started: float) -> dict[s
     }
 
 
+def _first_failed_step(report: dict[str, Any]) -> str:
+    """Best-effort: name (+ error) of the first failed step in an agent report."""
+    for key in ("steps", "results", "step_results"):
+        rows = report.get(key) if isinstance(report, dict) else None
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            st = str(row.get("status") or "").lower()
+            if st in {"fail", "failed", "error"} or row.get("passed") is False:
+                name = str(row.get("name") or row.get("title") or row.get("step") or "step")
+                why = str(row.get("error") or row.get("message") or "")
+                return f"{name}: {why}".strip(": ")[:300]
+    return ""
+
+
+def failure_detail(
+    status: dict[str, Any],
+    report: dict[str, Any] | None,
+    *,
+    profile: str,
+    target: str,
+) -> str:
+    """Explain a failed profile run so the user can tell bad target from real failure."""
+    parts: list[str] = []
+    fails = status.get("failures") or []
+    if fails:
+        parts.append(str(fails[0])[:300])
+    else:
+        parts.append(f"profile {profile} status={status.get('status')}")
+    step = _first_failed_step(report or {})
+    if step:
+        parts.append(f"first failed step: {step}")
+    msg = str(status.get("message") or status.get("error") or "").strip()
+    if msg and msg not in parts[0]:
+        parts.append(msg[:200])
+    parts.append(f"target={target or '(profile default)'}")
+    parts.append("profiles expect the app root as target; check config.url on the ui_navigate node")
+    return " | ".join(parts)[:700]
+
+
 async def _run(
     group: list[dict[str, Any]],
     *,
@@ -140,8 +182,7 @@ def run_ui_group_sync(
     }
     err = None
     if not passed:
-        fails = status.get("failures") or []
-        err = str(fails[0])[:500] if fails else f"profile {profile} status={status.get('status')}"
+        err = failure_detail(status, report, profile=profile, target=target)
     out: dict[str, dict[str, Any]] = {}
     for n in group:
         nid = str(n["id"])

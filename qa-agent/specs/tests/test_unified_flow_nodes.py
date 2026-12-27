@@ -379,3 +379,35 @@ def test_executor_profile_scope_when_steps_cannot_be_attributed():
     assert {r["scope"] for r in res.values()} == {"profile"}
     assert {r["status"] for r in res.values()} == {"fail"}
     assert "login form missing" in res["nav"]["error"]
+
+
+# ---- failure_detail: actionable UI-profile failure messages -----------------
+
+def test_failure_detail_includes_target_and_hint():
+    from specs.flows.ui_executor import failure_detail
+
+    msg = failure_detail({"status": "FAILED"}, {}, profile="AUTH_FLOW_MAIN", target="https://x.test/login")
+    assert "profile AUTH_FLOW_MAIN status=FAILED" in msg
+    assert "target=https://x.test/login" in msg
+    assert "app root" in msg
+
+
+def test_failure_detail_surfaces_first_failed_step_and_agent_message():
+    from specs.flows.ui_executor import failure_detail
+
+    report = {"steps": [
+        {"name": "Open home", "status": "passed"},
+        {"name": "Assert Dashboard visible", "status": "failed", "error": "locator not found"},
+    ]}
+    msg = failure_detail({"status": "FAILED", "message": "Test failed (FAILED) with 1 failure(s)"},
+                         report, profile="P", target="")
+    assert "first failed step: Assert Dashboard visible: locator not found" in msg
+    assert "Test failed (FAILED) with 1 failure(s)" in msg
+    assert "target=(profile default)" in msg
+
+
+def test_failure_detail_prefers_agent_failures_list_and_tolerates_bad_report():
+    from specs.flows.ui_executor import failure_detail
+
+    msg = failure_detail({"failures": ["step 9 timed out"]}, "not-a-dict", profile="P", target="t")  # type: ignore[arg-type]
+    assert msg.startswith("step 9 timed out")
