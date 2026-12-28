@@ -457,7 +457,7 @@ def _health_api() -> dict[str, Any]:
 _token_cache: dict[str, dict[str, Any]] = {}
 _TOKEN_TTL_SEC = 240.0
 _openapi_doc_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-_OPENAPI_DOC_TTL_SEC = 90.0
+_OPENAPI_DOC_TTL_SEC = 600.0  # docs change rarely; refresh=True / clear-cache bypass
 
 
 def clear_platform_caches() -> dict[str, int]:
