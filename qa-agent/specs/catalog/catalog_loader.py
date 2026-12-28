@@ -519,6 +519,8 @@ def platform_bearer_token(environment: str | None = None) -> str | None:
     return None
 
 
+_BROWSER_ONLY = {"origin", "referer", "cookie"}
+
 _HOP_BY_HOP = {
     "connection",
     "keep-alive",
@@ -626,7 +628,10 @@ async def proxy_try_request(
     fwd: dict[str, str] = {}
     for k, v in (headers or {}).items():
         lk = str(k).lower()
-        if lk in _HOP_BY_HOP or lk.startswith("x-forwarded"):
+        # Browser-only headers: forwarding Origin makes Spring services answer
+        # "403 Invalid CORS request" for a server-to-server call.
+        if (lk in _HOP_BY_HOP or lk in _BROWSER_ONLY or lk.startswith("x-forwarded")
+                or lk.startswith(("sec-fetch-", "sec-ch-"))):
             continue
         fwd[k] = v
     # Prefer plain responses so Overview/Swagger can display JSON
