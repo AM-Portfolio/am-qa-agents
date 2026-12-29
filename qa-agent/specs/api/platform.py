@@ -744,6 +744,7 @@ async def api_payloads_generate_all(body: PayloadGenerateAllRequest) -> dict:
         max_attempts=body.max_attempts,
         payload_set_version=body.payload_set_version,
         variables=body.variables,
+        methods=body.methods,
     )
 
 

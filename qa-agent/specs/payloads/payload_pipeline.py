@@ -763,6 +763,14 @@ def _apply_run_context(
     return req
 
 
+def filter_apis_by_method(apis: list[dict[str, Any]], methods: list[str] | None) -> list[dict[str, Any]]:
+    """Keep only APIs whose HTTP method is in ``methods`` (None/empty = keep all)."""
+    allowed = {str(m).strip().upper() for m in (methods or []) if str(m).strip()}
+    if not allowed:
+        return apis
+    return [a for a in apis if isinstance(a, dict) and str(a.get("method") or "GET").upper() in allowed]
+
+
 async def generate_all_payloads(
     *,
     service: str,
@@ -774,8 +782,12 @@ async def generate_all_payloads(
     max_attempts: int = 3,
     payload_set_version: int | None = None,
     variables: dict[str, Any] | None = None,
+    methods: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Prepare working payloads for every Specs OpenAPI API (batch ensure)."""
+    """Prepare working payloads for every Specs OpenAPI API (batch ensure).
+
+    ``methods`` limits the run (e.g. ["GET"]) so mutating calls are not made.
+    """
     from specs.catalog.catalog_loader import load_openapi_document, load_service_apis
     from specs.catalog.openapi_sync import sync_openapi_for_service
     from specs.payloads.payload_store import ensure_payload_set, get_payload_set
@@ -796,7 +808,7 @@ async def generate_all_payloads(
     stored_apis = payload_set.get("apis") if isinstance(payload_set.get("apis"), dict) else {}
 
     apis_data = load_service_apis(service, env)
-    apis = list(apis_data.get("apis") or [])
+    apis = filter_apis_by_method(list(apis_data.get("apis") or []), methods)
 
     def _mutation_rank(api_row: dict[str, Any]) -> tuple[int, str, str]:
         """Run create/read first; pause/resume before cancel/delete so state stays usable."""

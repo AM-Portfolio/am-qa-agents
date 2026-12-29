@@ -263,6 +263,9 @@ class PayloadGenerateAllRequest(BaseModel):
     max_attempts: int = 3
     payload_set_version: int | None = None
     variables: dict[str, Any] = Field(default_factory=dict)
+    # e.g. ["GET"]: only try these HTTP methods. Default (None) = every method,
+    # including POST/PUT/DELETE which mutate the target environment.
+    methods: list[str] | None = None
 
 
 class PayloadImportRequest(BaseModel):
