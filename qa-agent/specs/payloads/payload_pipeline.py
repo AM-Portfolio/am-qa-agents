@@ -693,12 +693,21 @@ def _harvest_ids_from_body(body: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
 
     def walk(node: Any, *, depth: int = 0) -> None:
-        if depth > 4 or not isinstance(node, dict):
+        if depth > 4:
+            return
+        if isinstance(node, list):
+            # Many list endpoints return a bare array: harvest from its first row.
+            if node:
+                walk(node[0], depth=depth + 1)
+            return
+        if not isinstance(node, dict):
             return
         for k, v in node.items():
             key = str(k)
-            if isinstance(v, (str, int)) and str(v).strip():
-                if key.endswith("_id") or key in ("id", "uuid", "code", "plan_code", "plan_id"):
+            if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
+                # snake_case (`plan_id`) and camelCase (`portfolioId`) identifiers
+                is_camel_id = len(key) > 2 and key.endswith("Id")
+                if key.endswith("_id") or is_camel_id or key in ("id", "uuid", "code", "plan_code", "plan_id"):
                     out[key] = v
                     if key == "id":
                         # Common OpenAPI path param names
@@ -754,7 +763,16 @@ def _apply_run_context(
         if picked is not None and str(picked) != cur_s:
             pp[name] = picked
             changed = True
+    # Query params (e.g. ?portfolioId=example) are filled by exact name only.
+    qp = dict(req.get("query") or {})
+    for name, cur in list(qp.items()):
+        cur_s = str(cur).strip() if cur is not None else ""
+        if cur_s.lower() in ("", "example", "string", "uuid", "id") and ctx.get(name) is not None:
+            if str(ctx[name]) != cur_s:
+                qp[name] = ctx[name]
+                changed = True
     if changed:
+        req["query"] = qp
         req["path_params"] = pp
         resolved = path
         for k, v in pp.items():
@@ -874,6 +892,26 @@ async def generate_all_payloads(
         # Prefer ids harvested earlier in this run over stale set/schema examples
         if initial_req is not None and run_ctx:
             initial_req = _apply_run_context(initial_req, run_ctx)
+        elif initial_req is None and run_ctx:
+            # Schema-built request: seed real ids *before* the first call, so
+            # `portfolioId=example` is not sent (and LLM retries are not burnt on it).
+            try:
+                built = build_payload(
+                    service=service,
+                    environment=env,
+                    method=method,
+                    path=path,
+                    api_id=api_id or None,
+                    enrich_mcp=True,
+                )
+                base = built.get("request") if built.get("ok") else None
+                if isinstance(base, dict):
+                    seeded = _apply_run_context(dict(base), run_ctx)
+                    if seeded != base:
+                        initial_req = seeded
+                        initial_source = "schema+run-context"
+            except Exception:  # noqa: BLE001
+                initial_req = None
 
         out = await ensure_working_payload(
             service=service,
@@ -893,11 +931,12 @@ async def generate_all_payloads(
         if (
             not out.get("ok")
             and run_ctx
-            and "{" in path
             and isinstance(out.get("request"), dict)
         ):
             seeded = _apply_run_context(dict(out["request"]), run_ctx)
-            if seeded.get("path_params") != (out.get("request") or {}).get("path_params"):
+            if seeded.get("path_params") != (out.get("request") or {}).get("path_params") or (
+                seeded.get("query") != (out.get("request") or {}).get("query")
+            ):
                 out = await ensure_working_payload(
                     service=service,
                     environment=env,
