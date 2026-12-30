@@ -350,6 +350,41 @@ def _fill_path_template(path: str, args: dict[str, Any]) -> tuple[str, dict[str,
     return out, leftover
 
 
+def looks_like_html(content_type: str | None, text: str | None) -> bool:
+    """True when a 2xx reply is really a SPA/ingress HTML page, not an API answer.
+
+    Unrouted ingress paths often fall through to the Flutter shell, which returns
+    ``200 text/html``. Treating that as a pass hid broken routes (e.g. ``/oms/*``).
+    """
+    ct = (content_type or "").lower()
+    if "text/html" in ct or "application/xhtml" in ct:
+        return True
+    head = (text or "")[:256].lstrip().lower()
+    return head.startswith("<!doctype html") or head.startswith("<html")
+
+
+def _split_path_query(path: str, variables: dict[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    """Split ``/x?a={{v}}&b=1`` into a path and rendered query params.
+
+    A query embedded in a node path used to be dropped or sent literally, so
+    ``?walletId={wallet_id}`` never reached the service.
+    """
+    from urllib.parse import parse_qsl
+
+    if "?" not in path:
+        return path, {}
+    base_path, _, qs = path.partition("?")
+    out: dict[str, Any] = {}
+    for k, v in parse_qsl(qs, keep_blank_values=True):
+        rendered = _interpolate(v, variables or {})
+        if variables:
+            for vk, vv in variables.items():
+                if vv is not None:
+                    rendered = str(rendered).replace("{" + str(vk) + "}", str(vv))
+        out[k] = rendered
+    return base_path, out
+
+
 def _raw_http_call(
     *,
     base: str,
@@ -357,14 +392,25 @@ def _raw_http_call(
     path: str,
     headers: dict[str, str],
     args: dict[str, Any],
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """HTTP call that applies path params + JSON/query from payload args."""
     import httpx
 
     p = str(path or "")
+    p, path_query = _split_path_query(p, variables)
+    if path_query:
+        # Explicit node bindings/payload values win over literal path query.
+        args = {**path_query, **args}
     if not p.startswith("/"):
         p = "/" + p
-    filled, leftover = _fill_path_template(p, args)
+    # Single-brace ``{var}`` path tokens may also come from flow variables.
+    merged_for_path = dict(args)
+    for vk, vv in (variables or {}).items():
+        if vv is not None and vv != "<redacted>":
+            merged_for_path.setdefault(str(vk), vv)
+    filled, leftover = _fill_path_template(p, merged_for_path)
+    leftover = {k: v for k, v in leftover.items() if k in args}
     # Prefer explicit body key; else treat leftover as JSON body for write methods.
     json_body: Any = None
     params: dict[str, Any] | None = None
@@ -387,16 +433,27 @@ def _raw_http_call(
             params=params,
             json=json_body if json_body is not None else None,
         )
+    html = looks_like_html(resp.headers.get("content-type"), resp.text)
     try:
         body = resp.json()
     except Exception:  # noqa: BLE001
         body = {"raw": resp.text[:500]}
+    ok = resp.is_success and not html
     return {
-        "ok": 200 <= resp.status_code < 300,
+        "ok": ok,
         "status": resp.status_code,
         "url": str(resp.request.url),
         "body": body,
-        "error": None if resp.is_success else body,
+        "error": (
+            None
+            if ok
+            else (
+                {"error": "html_response", "detail": "2xx reply is an HTML page, not an API response (route not served by the service)"}
+                if html and resp.is_success
+                else body
+            )
+        ),
+        "html_response": html,
         "path": filled,
         "request_body": json_body,
         "request_params": params,
@@ -447,7 +504,8 @@ def _request_envelope(
         "url": url,
         "path": path,
         "headers": _redact_headers(headers),
-        "body": _redact_body(body) if body else None,
+        "body": _redact_body(body) if body and (method or "GET").upper() not in {"GET", "HEAD", "DELETE"} else None,
+        "query": _redact_body(body) if body and (method or "GET").upper() in {"GET", "HEAD", "DELETE"} else None,
     }
 
 
@@ -528,9 +586,14 @@ def _subscription_request(
     path_hint: str,
     method: str,
     headers: dict[str, str],
+    args: dict[str, Any] | None = None,
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Hit public gateway subscription routes; health falls back when /health 404."""
     import httpx
+
+    path_hint, path_query = _split_path_query(str(path_hint or ""), variables)
+    args = {**path_query, **(args or {})}
 
     sid_l = step_id.lower()
     label_l = (label or "").lower()
@@ -573,16 +636,26 @@ def _subscription_request(
             "path": "/subscriptions/health",
         }
 
-    if "plan" in hint:
+    explicit = str(path_hint or "").strip()
+    if explicit and not explicit.startswith("/"):
+        explicit = "/" + explicit
+    explicit_l = explicit.lower()
+    if explicit and any(
+        seg in explicit_l for seg in ("/referral", "/usage", "/internal", "/checkout", "/webhook")
+    ):
+        # Explicit sub-resource routes must never collapse into /me or /plans.
+        path = explicit if "/subscriptions" in explicit else "/subscriptions" + explicit
+        url = f"{host}{path}"
+    elif "plan" in hint:
         url = f"{host}/subscriptions/plans"
         path = "/subscriptions/plans"
-    elif "me" in hint or "current" in hint:
+    elif explicit_l.rstrip("/").endswith("/me") or "current" in hint or (
+        "me" in hint and "referral" not in hint
+    ):
         url = f"{host}/subscriptions/me"
         path = "/subscriptions/me"
     else:
-        p = str(path_hint or "/").strip()
-        if not p.startswith("/"):
-            p = "/" + p
+        p = explicit or "/"
         url = (
             f"{host}/subscriptions{p}"
             if "/subscriptions" not in p
@@ -590,19 +663,29 @@ def _subscription_request(
         )
         path = p
 
+    # Fill {param} path tokens from bindings, send the rest as GET query params.
+    path, leftover = _fill_path_template(path, {**(variables or {}), **args})
+    url = f"{host}{path}" if url.startswith(host) else url
+    leftover = {k: v for k, v in leftover.items() if k in args and v is not None}
+    q_params = leftover or None if method.upper() in {"GET", "HEAD", "DELETE"} else None
+
     with httpx.Client(timeout=45.0) as client:
-        resp = client.request(method.upper(), url, headers=headers)
+        resp = client.request(method.upper(), url, headers=headers, params=q_params)
+    html = looks_like_html(resp.headers.get("content-type"), resp.text)
     try:
         body = resp.json()
     except Exception:  # noqa: BLE001
         body = {"raw": resp.text[:500]}
+    ok = resp.is_success and not html
     return {
-        "ok": 200 <= resp.status_code < 300,
+        "ok": ok,
         "status": resp.status_code,
-        "url": url,
+        "url": str(resp.request.url),
         "body": body,
-        "error": None if resp.is_success else body,
+        "error": None if ok else body,
+        "html_response": html,
         "path": path,
+        "request_params": q_params,
     }
 
 
@@ -782,7 +865,7 @@ def _run_sync(execution_id: str) -> None:
 
         # Graph-only start node — always succeeds (UI click / Run starts the flow).
         if kind == "manual_trigger" or nid == MANUAL_TRIGGER_ID:
-            passed += 1
+            # Start marker only: it is not a tested step and must not inflate "passed".
             ex_store.append_event(
                 execution_id,
                 {
@@ -878,9 +961,10 @@ def _run_sync(execution_id: str) -> None:
                 pin_ver_i = int(pin_ver) if pin_ver is not None else None
             except (TypeError, ValueError):
                 pin_ver_i = None
-            args = _merge_payload_set_into_args(
-                node, args, doc=doc, payload_set_version=pin_ver_i
-            )
+            if not node.get("no_payload_defaults"):
+                args = _merge_payload_set_into_args(
+                    node, args, doc=doc, payload_set_version=pin_ver_i
+                )
             body_override = node.get("body_override")
             args = _merge_body_override(args, body_override, merged_vars)
             # bind_query / bind_path / path_params win over payload defaults so
@@ -1001,6 +1085,8 @@ def _run_sync(execution_id: str) -> None:
                     path_hint=str(path or ""),
                     method=method,
                     headers=headers,
+                    args=args,
+                    variables=merged_vars,
                 )
                 path = str(out.get("path") or path)
             elif kind == "raw_http" or not tool:
@@ -1012,6 +1098,7 @@ def _run_sync(execution_id: str) -> None:
                     path=str(path),
                     headers=headers,
                     args=args,
+                    variables=merged_vars,
                 )
                 path = str(out.get("path") or path)
             else:
@@ -1024,6 +1111,9 @@ def _run_sync(execution_id: str) -> None:
                 ok = http in {int(x) for x in expect}
             else:
                 ok = bool(out.get("ok"))
+            if out.get("html_response") and not node.get("allow_html") and 200 <= http < 400:
+                ok = False
+                out = {**out, "error": {"error": "html_response", "detail": "HTML page returned instead of an API response"}}
             body = out.get("body")
             if node.get("capture_tokens") and ok and isinstance(body, dict):
                 access_token = (
@@ -1216,9 +1306,10 @@ def _invoke_single_node(
                 user = str(vv)
             if key == "password":
                 password = str(vv)
-    args = _merge_payload_set_into_args(
-        node, args, doc=doc, payload_set_version=payload_set_version
-    )
+    if not node.get("no_payload_defaults"):
+        args = _merge_payload_set_into_args(
+            node, args, doc=doc, payload_set_version=payload_set_version
+        )
     body_override = node.get("body_override")
     args = _merge_body_override(args, body_override, merged_vars)
     args = _apply_bindings(node, args, merged_vars)
@@ -1306,6 +1397,8 @@ def _invoke_single_node(
                 path_hint=str(path or ""),
                 method=method,
                 headers=headers,
+                args=args,
+                variables=merged_vars,
             )
             path = str(out.get("path") or path)
         elif kind == "raw_http" or not tool:
@@ -1317,6 +1410,7 @@ def _invoke_single_node(
                 path=str(path),
                 headers=headers,
                 args=args,
+                variables=merged_vars,
             )
             path = str(out.get("path") or path)
         else:
@@ -1329,6 +1423,9 @@ def _invoke_single_node(
             ok = http in {int(x) for x in expect}
         else:
             ok = bool(out.get("ok"))
+        if out.get("html_response") and not node.get("allow_html") and 200 <= http < 400:
+            ok = False
+            out = {**out, "error": {"error": "html_response", "detail": "HTML page returned instead of an API response"}}
         body = out.get("body")
         token_out = token
         if node.get("capture_tokens") and ok and isinstance(body, dict):

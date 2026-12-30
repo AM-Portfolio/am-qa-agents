@@ -193,9 +193,16 @@ def execute_openapi_tool_sync(
                 body = resp.text
         else:
             body = resp.text[:8000]
+        head = (resp.text or "")[:256].lstrip().lower()
+        html = (
+            "text/html" in content_type.lower()
+            or head.startswith("<!doctype html")
+            or head.startswith("<html")
+        )
         return {
             "status": resp.status_code,
-            "ok": 200 <= resp.status_code < 400,
+            "ok": 200 <= resp.status_code < 400 and not html,
+            "html_response": html,
             "url": url,
             "method": method,
             "body": body,

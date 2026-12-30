@@ -826,6 +826,22 @@ async def generate_all_payloads(
     stored_apis = payload_set.get("apis") if isinstance(payload_set.get("apis"), dict) else {}
 
     apis_data = load_service_apis(service, env)
+    if apis_data.get("source") == "health-fallback":
+        # A lone convention health probe is not the service's API surface. Report it
+        # instead of silently producing a one-row (or empty) dataset.
+        return {
+            "ok": False,
+            "service": service,
+            "environment": env,
+            "error": "openapi_unavailable",
+            "detail": apis_data.get("openapi_error"),
+            "openapi_url": apis_data.get("openapi_url"),
+            "payload_set_version": set_version,
+            "total": 0,
+            "passed": 0,
+            "failed": 0,
+            "results": [],
+        }
     apis = filter_apis_by_method(list(apis_data.get("apis") or []), methods)
 
     def _mutation_rank(api_row: dict[str, Any]) -> tuple[int, str, str]:

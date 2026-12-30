@@ -986,10 +986,37 @@ def _apis_from_openapi_registration(
         baked["openapi_version"] = None
         baked["runtime"] = runtime
         return baked
+    # Another environment's synced spec describes the same service contract; use it
+    # rather than collapsing to a single health probe.
+    try:
+        from specs.catalog.openapi_sync import load_synced_openapi
+
+        for other_env in ("dev", "preprod", "prod"):
+            if other_env == (environment or "").lower():
+                continue
+            other = load_synced_openapi(service, other_env)
+            if other and isinstance(other.get("document"), dict):
+                apis = openapi_to_apis(other["document"], include_mutating=True)
+                if apis:
+                    return {
+                        "base_url": "{{target_url}}",
+                        "apis": apis,
+                        "source": f"synced-{other_env}-fallback",
+                        "degraded": True,
+                        "openapi_url": other.get("openapi_url") or last_url,
+                        "openapi_error": str(last_err),
+                        "openapi_version": other.get("version"),
+                        "runtime": runtime,
+                        "count": len(apis),
+                    }
+    except Exception as other_exc:  # noqa: BLE001
+        logger.info("cross-env OpenAPI fallback skipped for %s: %s", service, other_exc)
     return {
         "base_url": "{{target_url}}",
         "apis": [_health_api()],
         "source": "health-fallback",
+        # Health-only is NOT a real API surface; callers must not treat it as one.
+        "degraded": True,
         "openapi_url": last_url,
         "openapi_error": str(last_err),
         "openapi_version": None,
@@ -1683,8 +1710,28 @@ def apis_for_config(
                 found.add(aid)
             if oid and oid in want:
                 found.add(oid)
+        # The same operation can be selected twice (dotted id + operationId, or two
+        # catalog rows for one method+path). Run each operation once.
+        deduped: list[dict[str, Any]] = []
+        seen_ops: set[str] = set()
+        duplicate_ids: list[str] = []
+        for a in matched:
+            key = _api_method_path_key(a.get("method"), a.get("path"))
+            if key in seen_ops:
+                duplicate_ids.append(str(a.get("id") or ""))
+                continue
+            seen_ops.add(key)
+            deduped.append(a)
+        matched = deduped
         apis = matched
         missing = sorted(want - found)
+        # Surface what was asked vs executed so a silent drop is visible per run.
+        config["_selection_report"] = {
+            "requested": len(want),
+            "executed": len(matched),
+            "unmatched_api_ids": missing,
+            "duplicate_operations_skipped": duplicate_ids,
+        }
         if missing and not matched:
             raise ValueError(f"Unknown api_id(s) for service {service}: {', '.join(missing)}")
         if missing and matched:

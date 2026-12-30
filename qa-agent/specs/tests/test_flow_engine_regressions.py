@@ -1,0 +1,317 @@
+"""Regression tests for the QA flow engine / k6 runner bugs found in the
+2026-12-30 dev sweep (HTML 200 false positives, GET query handling, placeholder
+binding, wrong referral route, POST serialisation, duplicate API selection,
+functional-vs-performance split, run attribution, OpenAPI fallback)."""
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from specs.flows import runner
+from specs.load.config_builder import snapshot_for_run
+from specs.load.script_generator import generate_k6_script
+from specs.persistence import trace_store
+
+
+@pytest.fixture
+def mock_http(monkeypatch):
+    """Route every httpx.Client created by the runner through a recorder."""
+    seen: list[httpx.Request] = []
+    responses: dict[str, httpx.Response] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        for frag, resp in responses.items():
+            if frag in str(request.url):
+                return resp
+        return httpx.Response(200, json={"ok": True})
+
+    real = httpx.Client
+
+    def factory(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", factory)
+    return seen, responses
+
+
+# --- 1. HTML 200 is not a pass -------------------------------------------------
+
+
+def test_looks_like_html_detects_spa_shell():
+    assert runner.looks_like_html("text/html; charset=utf-8", "")
+    assert runner.looks_like_html("", "<!DOCTYPE html><html>")
+    assert runner.looks_like_html(None, "  <html lang='en'>")
+    assert not runner.looks_like_html("application/json", '{"a":1}')
+    assert not runner.looks_like_html("text/plain", "ok")
+
+
+def test_raw_http_call_fails_html_200(mock_http):
+    seen, responses = mock_http
+    responses["/oms/v1/wallets"] = httpx.Response(
+        200, headers={"content-type": "text/html"}, text="<!doctype html><html></html>"
+    )
+    out = runner._raw_http_call(
+        base="https://x.test/oms", method="get", path="/v1/wallets", headers={}, args={}
+    )
+    assert out["status"] == 200
+    assert out["html_response"] is True
+    assert out["ok"] is False
+    assert out["error"]["error"] == "html_response"
+
+
+def test_raw_http_call_passes_real_json(mock_http):
+    out = runner._raw_http_call(
+        base="https://x.test", method="get", path="/v1/wallets", headers={}, args={}
+    )
+    assert out["ok"] is True and out["html_response"] is False
+
+
+# --- 2/3. GET query and placeholder binding ------------------------------------
+
+
+def test_get_args_are_query_params_not_body(mock_http):
+    seen, _ = mock_http
+    runner._raw_http_call(
+        base="https://x.test", method="get", path="/v1/orders", headers={},
+        args={"status": "FILLED", "limit": 5},
+    )
+    req = seen[-1]
+    assert req.url.params["status"] == "FILLED"
+    assert req.url.params["limit"] == "5"
+    assert req.content == b""
+
+
+def test_query_in_path_is_rendered_from_variables(mock_http):
+    seen, _ = mock_http
+    runner._raw_http_call(
+        base="https://x.test", method="get",
+        path="/v1/orders?walletId={wallet_id}&kind={{kind}}", headers={}, args={},
+        variables={"wallet_id": "w-1", "kind": "PAPER"},
+    )
+    p = seen[-1].url.params
+    assert p["walletId"] == "w-1" and p["kind"] == "PAPER"
+
+
+def test_single_brace_path_token_filled_from_variables(mock_http):
+    seen, _ = mock_http
+    runner._raw_http_call(
+        base="https://x.test", method="get", path="/v1/wallets/{walletId}/positions",
+        headers={}, args={}, variables={"walletId": "w-9"},
+    )
+    assert seen[-1].url.path == "/v1/wallets/w-9/positions"
+
+
+def test_request_envelope_shows_get_args_as_query():
+    env = runner._request_envelope(
+        method="get", url="u", path="/p", headers={}, body={"limit": 1}
+    )
+    assert env["query"] == {"limit": 1} and env["body"] is None
+    env = runner._request_envelope(
+        method="post", url="u", path="/p", headers={}, body={"a": 1}
+    )
+    assert env["body"] == {"a": 1} and env["query"] is None
+
+
+# --- 4. subscription referral routes -------------------------------------------
+
+
+def test_subscription_referrals_not_rewritten_to_me(mock_http):
+    seen, _ = mock_http
+    out = runner._subscription_request(
+        host="https://am-dev.asrax.in", step_id="referrals_history", label="My referrals",
+        path_hint="/subscriptions/referrals/me/history", method="get", headers={},
+        args={"limit": 5},
+    )
+    assert out["path"] == "/subscriptions/referrals/me/history"
+    assert seen[-1].url.path == "/subscriptions/referrals/me/history"
+    assert seen[-1].url.params["limit"] == "5"
+
+
+def test_subscription_plain_me_and_plans_still_route(mock_http):
+    seen, _ = mock_http
+    runner._subscription_request(
+        host="https://h.test", step_id="me", label="", path_hint="/me",
+        method="get", headers={},
+    )
+    assert seen[-1].url.path == "/subscriptions/me"
+    runner._subscription_request(
+        host="https://h.test", step_id="plans", label="", path_hint="/plans",
+        method="get", headers={},
+    )
+    assert seen[-1].url.path == "/subscriptions/plans"
+
+
+def test_subscription_path_binding_filled(mock_http):
+    seen, _ = mock_http
+    runner._subscription_request(
+        host="https://h.test", step_id="usage", label="",
+        path_hint="/subscriptions/usage/{user_id}", method="get", headers={},
+        args={"user_id": "u-7"},
+    )
+    assert seen[-1].url.path == "/subscriptions/usage/u-7"
+
+
+def test_subscription_html_is_failure(mock_http):
+    _, responses = mock_http
+    responses["/subscriptions/plans"] = httpx.Response(
+        200, headers={"content-type": "text/html"}, text="<html></html>"
+    )
+    out = runner._subscription_request(
+        host="https://h.test", step_id="plans", label="", path_hint="/plans",
+        method="get", headers={},
+    )
+    assert out["ok"] is False and out["html_response"] is True
+
+
+# --- 5. manual trigger is not a passed step ------------------------------------
+
+
+def test_manual_trigger_branch_does_not_increment_passed():
+    import inspect
+
+    src = inspect.getsource(runner._run_sync)
+    block = src.split("kind == \"manual_trigger\" or nid == MANUAL_TRIGGER_ID", 1)[1]
+    block = block.split("continue", 1)[0]
+    assert "passed += 1" not in block
+
+
+# --- 6. k6 POST serialisation --------------------------------------------------
+
+
+def test_k6_script_json_serialises_object_bodies():
+    script = generate_k6_script(
+        [{"id": "q", "method": "POST", "path": "/q", "body": {"symbols": ["A"]}}],
+        service="svc", vus=1, duration="1s", iterations=1,
+    )
+    assert "typeof body === 'object'" in script
+    assert "JSON.stringify(body)" in script
+    assert "'Content-Type'] = 'application/json'" in script
+
+
+def test_k6_script_has_separate_functional_counter():
+    script = generate_k6_script(
+        [{"id": "q", "method": "GET", "path": "/q"}],
+        service="svc", vus=1, duration="1s", iterations=1,
+    )
+    assert "new Counter('spt_func_' + s)" in script
+    assert "function statusOk(res, checks)" in script
+
+
+# --- 7. functional vs performance ----------------------------------------------
+
+
+def test_slow_but_correct_api_is_functional_pass_performance_fail():
+    summary = {
+        "metrics": {
+            "spt_reqs_q": {"values": {"count": 4}},
+            "spt_fails_q": {"values": {"count": 2}},
+            "spt_slow_q": {"values": {"count": 2}},
+            "spt_func_q": {"values": {"count": 0}},
+            "spt_status2xx_q": {"values": {"count": 4}},
+            "spt_dur_q": {"values": {"avg": 3500, "max": 4000, "p(95)": 3900}},
+        }
+    }
+    rows = trace_store.build_api_index([], summary, [{"id": "q", "name": "q"}])
+    row = rows[0]
+    assert row["functional_passed"] is True
+    assert row["performance_passed"] is False
+    assert row["performance_violation_count"] == 2
+    assert row["checks_passed"] is False  # combined verdict is unchanged
+
+
+def test_status_failure_is_functional_failure():
+    summary = {
+        "metrics": {
+            "spt_reqs_q": {"values": {"count": 3}},
+            "spt_fails_q": {"values": {"count": 3}},
+            "spt_slow_q": {"values": {"count": 0}},
+            "spt_func_q": {"values": {"count": 3}},
+            "spt_status5xx_q": {"values": {"count": 3}},
+        }
+    }
+    row = trace_store.build_api_index([], summary, [{"id": "q"}])[0]
+    assert row["functional_passed"] is False
+    assert row["performance_passed"] is True
+
+
+# --- 8. duplicate selection ----------------------------------------------------
+
+
+def test_selection_dedupes_same_operation_and_reports_unmatched(monkeypatch):
+    from specs.catalog import catalog_loader as cl
+
+    catalog = {
+        "base_url": "{{target_url}}",
+        "apis": [
+            {"id": "list.wallets", "operation_id": "listWallets", "method": "GET", "path": "/v1/wallets"},
+            {"id": "get_v1_wallets", "operation_id": "get_v1_wallets", "method": "GET", "path": "/v1/wallets/"},
+            {"id": "get.order", "operation_id": "getOrder", "method": "GET", "path": "/v1/orders/{id}"},
+        ],
+    }
+    monkeypatch.setattr(cl, "load_service_apis", lambda *a, **k: catalog)
+    monkeypatch.setattr(cl, "reachable_target_for_service", lambda *a, **k: "https://x.test")
+    monkeypatch.setattr(cl, "default_target_for_service", lambda *a, **k: "https://x.test")
+    cfg = {
+        "service": "svc", "environment": "dev",
+        "selected_api_ids": ["list.wallets", "get_v1_wallets", "getOrder", "nope"],
+    }
+    _base, apis = cl.apis_for_config(cfg)
+    assert [a["id"] for a in apis] == ["list.wallets", "get.order"]
+    rep = cfg["_selection_report"]
+    assert rep["unmatched_api_ids"] == ["nope"]
+    assert rep["duplicate_operations_skipped"] == ["get_v1_wallets"]
+    assert rep["requested"] == 4 and rep["executed"] == 2
+
+
+# --- 9. no_payload_defaults -----------------------------------------------------
+
+
+def test_no_payload_defaults_flag_is_honoured_in_both_paths():
+    import inspect
+
+    assert inspect.getsource(runner._run_sync).count("no_payload_defaults") == 1
+    assert inspect.getsource(runner._invoke_single_node).count("no_payload_defaults") == 1
+
+
+# --- 10. run attribution --------------------------------------------------------
+
+
+def test_snapshot_keeps_profile_name():
+    snap = snapshot_for_run(
+        {"id": "c1", "name": "am-news-dev-k6-developer", "profile_name": "am-news-spt-bulk-dev",
+         "payloads": {}, "scripts": {}}
+    )
+    assert snap["config_name"] == "am-news-spt-bulk-dev"
+    assert snap["profile_name"] == "am-news-spt-bulk-dev"
+
+
+def test_snapshot_without_profile_name_falls_back():
+    snap = snapshot_for_run({"id": "c1", "name": "plain", "payloads": {}, "scripts": {}})
+    assert snap["config_name"] == "plain"
+
+
+# --- 11. OpenAPI fallback -------------------------------------------------------
+
+
+def test_generate_all_refuses_health_only_fallback(monkeypatch):
+    from specs.catalog import catalog_loader
+    from specs.payloads import payload_pipeline, payload_store
+    from specs.catalog import openapi_sync
+
+    monkeypatch.setattr(
+        catalog_loader, "load_service_apis",
+        lambda *a, **k: {"source": "health-fallback", "apis": [{"id": "actuator.health"}],
+                         "openapi_error": "502", "openapi_url": "u"},
+    )
+    monkeypatch.setattr(openapi_sync, "sync_openapi_for_service", lambda *a, **k: None)
+    monkeypatch.setattr(payload_store, "ensure_payload_set", lambda svc: {"version": 1, "apis": {}})
+    import asyncio
+
+    out = asyncio.run(
+        payload_pipeline.generate_all_payloads(
+            service="am-notification", environment="dev", methods=["GET"]
+        )
+    )
+    assert out["ok"] is False and out["error"] == "openapi_unavailable"

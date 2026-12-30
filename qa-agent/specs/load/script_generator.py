@@ -37,6 +37,9 @@ const CAPTURE_ALL = {'true' if capture_all_calls else 'false'};
 const MAX_SAMPLES = {int(max_samples)};
 const TRACE_BODY_MAX = {trace_body_max};
 const MAX_RESPONSE_TIME_MS = 3000;
+// Keep measurement timeout independent from the 3s SLA. Slow APIs must finish
+// so their actual response latency is recorded and then classified as failed.
+const REQUEST_TIMEOUT = '120s';
 const BASE_URL = (__ENV.POC_BASE_URL || __ENV.POC_TARGET_URL || '').replace(/\\/$/, '');
 const PROGRESS_URL = __ENV.SPT_PROGRESS_URL || {json.dumps(progress_url or "")};
 const SAMPLE_URL = __ENV.SPT_SAMPLE_URL || '';
@@ -51,18 +54,30 @@ const sptDur = {{}};
 const sptHttp = {{}};
 const sptReqs = {{}};
 const sptFails = {{}};
+const sptSlow = {{}};
+const sptFunc = {{}};
+const sptStatus = {{}};
 for (const api of apis) {{
   const s = safeId(api.id);
   sptDur[api.id] = new Trend('spt_dur_' + s, true);
   sptHttp[api.id] = new Gauge('spt_http_' + s);
   sptReqs[api.id] = new Counter('spt_reqs_' + s);
   sptFails[api.id] = new Counter('spt_fails_' + s);
+  sptSlow[api.id] = new Counter('spt_slow_' + s);
+  sptFunc[api.id] = new Counter('spt_func_' + s);
+  sptStatus[api.id] = {{
+    '2xx': new Counter('spt_status2xx_' + s),
+    '3xx': new Counter('spt_status3xx_' + s),
+    '4xx': new Counter('spt_status4xx_' + s),
+    '5xx': new Counter('spt_status5xx_' + s),
+    other: new Counter('spt_statusother_' + s),
+  }};
 }}
 
 export const options = {{
 {opts_block}
   tags: {{ service: '{service}' }},
-  summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)'],
+  summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
 }};
 
 function runCheck(res, checks, durationMs) {{
@@ -83,6 +98,23 @@ function runCheck(res, checks, durationMs) {{
     {{ 'response <= 3000ms': (r) => r.duration_ms <= MAX_RESPONSE_TIME_MS }}
   ) && ok;
   return ok;
+}}
+
+// Functional verdict (status rules only). Latency is judged separately so a slow
+// but correct endpoint is reported as a performance finding, not a functional one.
+function statusOk(res, checks) {{
+  const rules = checks && checks.length ? checks : ['status_2xx'];
+  for (const rule of rules) {{
+    if (rule === 'status_2xx') {{
+      if (!(res.status >= 200 && res.status < 300)) return false;
+    }} else if (rule === 'status_3xx') {{
+      if (!(res.status >= 300 && res.status < 400)) return false;
+    }} else if (rule.startsWith('status_')) {{
+      const code = parseInt(rule.replace('status_', ''), 10);
+      if (!isNaN(code) && res.status !== code) return false;
+    }}
+  }}
+  return true;
 }}
 
 function truncateBody(body) {{
@@ -181,12 +213,23 @@ function doRequest(api) {{
   const params = {{
     headers: api.headers || {{}},
     tags,
-    // The service contract is a 3-second response ceiling.
-    timeout: '3s',
+    // The SLA is checked after the response; this timeout only prevents a
+    // permanently hung socket from blocking the load run indefinitely.
+    timeout: REQUEST_TIMEOUT,
   }};
   const start = Date.now();
   let res;
-  const body = api.body != null ? api.body : undefined;
+  // k6 form-encodes plain JS objects; services expect JSON, so every object or
+  // array body is serialised explicitly and tagged application/json.
+  let body = api.body != null ? api.body : undefined;
+  if (body !== undefined && typeof body === 'object') {{
+    body = JSON.stringify(body);
+    const hdrs = Object.assign({{}}, params.headers);
+    if (!Object.keys(hdrs).some((h) => h.toLowerCase() === 'content-type')) {{
+      hdrs['Content-Type'] = 'application/json';
+    }}
+    params.headers = hdrs;
+  }}
   switch (api.method) {{
     case 'POST':
       res = http.post(url, body, params);
@@ -208,7 +251,14 @@ function doRequest(api) {{
   if (sptDur[api.id]) sptDur[api.id].add(durationMs);
   if (sptHttp[api.id]) sptHttp[api.id].add(res.status);
   if (sptReqs[api.id]) sptReqs[api.id].add(1);
+  if (durationMs > MAX_RESPONSE_TIME_MS && sptSlow[api.id]) sptSlow[api.id].add(1);
+  const statusFamily = res.status >= 200 && res.status < 300 ? '2xx'
+    : res.status >= 300 && res.status < 400 ? '3xx'
+    : res.status >= 400 && res.status < 500 ? '4xx'
+    : res.status >= 500 && res.status < 600 ? '5xx' : 'other';
+  if (sptStatus[api.id] && sptStatus[api.id][statusFamily]) sptStatus[api.id][statusFamily].add(1);
   if (!passed && sptFails[api.id]) sptFails[api.id].add(1);
+  if (!statusOk(res, api.checks) && sptFunc[api.id]) sptFunc[api.id].add(1);
   postSample(api, url, params.headers, api.body, res, durationMs, passed);
   // Fine-grained progress so UI moves during slow multi-API iterations
   reportProgress({{ event: 'api', api_id: api.id }});

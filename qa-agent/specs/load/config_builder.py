@@ -290,13 +290,15 @@ def snapshot_for_run(config: dict[str, Any]) -> dict[str, Any]:
     scripts.pop("k6", None)
     return {
         "config_id": config.get("id"),
-        "config_name": config.get("name", "unnamed"),
+        "config_name": config.get("profile_name") or config.get("name", "unnamed"),
+        "profile_name": config.get("profile_name"),
         "service": config.get("service"),
         "environment": config.get("environment"),
         "test_type": config.get("test_type"),
         "run_profile": config.get("run_profile"),
         "audience": config.get("audience"),
         "payload_set_version": config.get("payload_set_version"),
+        "dataset_provenance": config.get("dataset_provenance"),
         "target_url": config.get("target_url"),
         "payloads": payloads,
         "scripts": scripts,
