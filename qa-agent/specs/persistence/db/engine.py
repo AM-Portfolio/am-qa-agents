@@ -47,10 +47,9 @@ def get_engine() -> Engine:
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
     else:
-        kwargs["pool_size"] = int(os.environ.get("QA_DB_POOL_SIZE", "2"))
-        kwargs["max_overflow"] = int(os.environ.get("QA_DB_MAX_OVERFLOW", "2"))
-        kwargs["pool_recycle"] = 300
-        kwargs["pool_pre_ping"] = True
+        from common.db_pool import postgres_engine_kwargs
+
+        kwargs.update(postgres_engine_kwargs("am-qa-agents-specs"))
     _engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
 
@@ -115,6 +114,7 @@ def db_health() -> dict:
             "db": "ok",
             "ok": True,
             "url_scheme": database_url().split(":", 1)[0],
+            "pool": __import__("common.db_pool", fromlist=["pool_snapshot"]).pool_snapshot(engine),
         }
     except Exception as exc:
         return {"store": mode, "db": "error", "ok": False, "error": str(exc)}

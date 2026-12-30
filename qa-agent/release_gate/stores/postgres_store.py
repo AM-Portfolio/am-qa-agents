@@ -45,15 +45,12 @@ def resolve_database_url() -> str:
 class PostgresWorkflowLedger:
     def __init__(self, url: str | None = None) -> None:
         self._url = url or resolve_database_url()
+        from common.db_pool import postgres_engine_kwargs
+
         self._engine: Engine = create_engine(
             self._url,
-            pool_pre_ping=True,
-            # Small pools: the shared dev Postgres runs out of connection slots
-            # (QA used to take up to 30 per pod across two engines).
-            pool_size=int(os.environ.get("QA_DB_POOL_SIZE", "2")),
-            max_overflow=int(os.environ.get("QA_DB_MAX_OVERFLOW", "2")),
-            pool_recycle=300,
             future=True,
+            **postgres_engine_kwargs("am-qa-agents-release-gate"),
         )
         self._lock = Lock()
         self._init()

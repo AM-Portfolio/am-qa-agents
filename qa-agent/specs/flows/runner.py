@@ -422,6 +422,27 @@ def _raw_http_call(
             merged_for_path.setdefault(str(vk), vv)
     filled, leftover = _fill_path_template(p, merged_for_path)
     leftover = {k: v for k, v in leftover.items() if k in args}
+    import re as _re
+
+    unresolved = _re.findall(r"\{[^{}/]+\}|%7B[^/]+%7D", filled)
+    if unresolved:
+        # Never send a literal ``{param}`` to a service (it yields confusing
+        # 404/422/500s that look like service bugs). Fail the node explicitly.
+        return {
+            "ok": False,
+            "status": 0,
+            "url": f"{base.rstrip('/')}{filled}",
+            "body": {},
+            "error": {
+                "error": "unresolved_path_placeholder",
+                "placeholders": unresolved,
+                "detail": "path parameter has no value (bind_path / variable / dataset)",
+            },
+            "html_response": False,
+            "path": filled,
+            "request_body": None,
+            "request_params": None,
+        }
     # Prefer explicit body key; else treat leftover as JSON body for write methods.
     json_body: Any = None
     params: dict[str, Any] | None = None
@@ -834,7 +855,7 @@ def _run_sync(execution_id: str) -> None:
             "label": "Manual Trigger",
         },
     )
-    passed += 1
+    # The start marker is not a tested step: it must not inflate ``passed``.
 
     ui_group_of: dict[str, list[dict[str, Any]]] = {}
     for _g in ui_groups(ordered):

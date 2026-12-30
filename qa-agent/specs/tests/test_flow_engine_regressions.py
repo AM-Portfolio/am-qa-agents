@@ -168,13 +168,27 @@ def test_subscription_html_is_failure(mock_http):
 # --- 5. manual trigger is not a passed step ------------------------------------
 
 
-def test_manual_trigger_branch_does_not_increment_passed():
+def test_manual_trigger_never_increments_passed():
     import inspect
+    import re
 
     src = inspect.getsource(runner._run_sync)
-    block = src.split("kind == \"manual_trigger\" or nid == MANUAL_TRIGGER_ID", 1)[1]
-    block = block.split("continue", 1)[0]
+    # Both the pre-loop start marker and the in-loop branch.
+    pre = src.split("ui_group_of: dict", 1)[0]
+    assert "passed += 1" not in pre
+    block = src.split('kind == "manual_trigger" or nid == MANUAL_TRIGGER_ID', 1)[1].split("continue", 1)[0]
     assert "passed += 1" not in block
+
+
+def test_unresolved_path_placeholder_fails_without_calling_service(mock_http):
+    seen, _ = mock_http
+    out = runner._raw_http_call(
+        base="https://x.test", method="get", path="/api/v1/analysis/{type}/{id}/allocation",
+        headers={}, args={},
+    )
+    assert out["ok"] is False and out["status"] == 0
+    assert out["error"]["error"] == "unresolved_path_placeholder"
+    assert seen == []
 
 
 # --- 6. k6 POST serialisation --------------------------------------------------
