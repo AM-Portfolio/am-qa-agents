@@ -35,3 +35,35 @@ def test_pool_snapshot_reports_occupancy_and_survives_non_pool():
         snap = pool_snapshot(eng)
         assert snap["checked_out"] == 1 and snap["size"] == 2
     assert pool_snapshot(object()) == {}
+
+
+def test_acquire_with_backoff_retries_then_raises(monkeypatch):
+    import pytest
+    from sqlalchemy.exc import OperationalError
+
+    from specs.persistence.db import engine as eng
+
+    calls = {"n": 0}
+
+    class FakeSession:
+        def connection(self):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise OperationalError("x", {}, Exception("remaining connection slots are reserved"))
+
+        def rollback(self):
+            pass
+
+    monkeypatch.setattr("time.sleep", lambda *_: None)
+    eng._acquire_with_backoff(FakeSession())
+    assert calls["n"] == 3
+
+    class AlwaysFail(FakeSession):
+        def connection(self):
+            calls["n"] += 1
+            raise OperationalError("x", {}, Exception("slots"))
+
+    calls["n"] = 0
+    with pytest.raises(OperationalError):
+        eng._acquire_with_backoff(AlwaysFail())
+    assert calls["n"] == 4  # bounded, original error surfaced

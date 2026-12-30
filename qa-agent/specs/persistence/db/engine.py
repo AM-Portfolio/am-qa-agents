@@ -71,11 +71,39 @@ def get_session_factory() -> sessionmaker[Session]:
     return _SessionLocal
 
 
+def _acquire_with_backoff(session: Session, *, attempts: int = 4) -> None:
+    """Acquire the first connection, backing off on transient capacity errors.
+
+    The shared dev Postgres periodically has no free slots. Retry a few times with
+    exponential backoff (0.5s, 1s, 2s) and then raise the original error: failures
+    are surfaced, never swallowed, and timeouts are not inflated.
+    """
+    import logging
+    import time
+
+    from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
+
+    log = logging.getLogger(__name__)
+    for attempt in range(attempts):
+        try:
+            session.connection()
+            return
+        except (OperationalError, PoolTimeout) as exc:
+            if attempt == attempts - 1:
+                raise
+            delay = 0.5 * (2**attempt)
+            log.warning("db connection unavailable (attempt %s/%s), retry in %.1fs: %s",
+                        attempt + 1, attempts, delay, str(exc).splitlines()[0][:160])
+            session.rollback()
+            time.sleep(delay)
+
+
 @contextmanager
 def get_session() -> Generator[Session, None, None]:
     factory = get_session_factory()
     session = factory()
     try:
+        _acquire_with_backoff(session)
         yield session
         session.commit()
     except Exception:
