@@ -136,6 +136,8 @@ def _normalize_doc(doc: dict[str, Any], *, fid: str) -> dict[str, Any]:
                     else None
                 ),
                 "expect_status": expect,
+                "allow_html": bool(raw.get("allow_html")),
+                "no_payload_defaults": bool(raw.get("no_payload_defaults")),
                 "label": raw.get("label") or nid,
                 # Cross-step data feed (am-specs combinations / portal compose).
                 "capture": (

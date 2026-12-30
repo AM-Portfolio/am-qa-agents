@@ -445,3 +445,22 @@ def test_k6_script_is_syntactically_valid_js():
         open(f, "w", encoding="utf-8").write(script)
         r = subprocess.run([node, "--check", f], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_authored_flow_persists_allow_html_and_no_payload_defaults():
+    from specs.flows.authored_store import _normalize_doc
+
+    doc = _normalize_doc(
+        {
+            "name": "x",
+            "nodes": [
+                {"id": "n1", "service": "svc", "method": "GET", "path": "/docs",
+                 "allow_html": True, "no_payload_defaults": True},
+                {"id": "n2", "service": "svc", "method": "GET", "path": "/h"},
+            ],
+        },
+        fid="FLOW_X",
+    )
+    n1, n2 = doc["nodes"]
+    assert n1["allow_html"] is True and n1["no_payload_defaults"] is True
+    assert n2["allow_html"] is False and n2["no_payload_defaults"] is False
