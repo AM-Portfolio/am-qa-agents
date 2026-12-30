@@ -315,3 +315,37 @@ def test_generate_all_refuses_health_only_fallback(monkeypatch):
         )
     )
     assert out["ok"] is False and out["error"] == "openapi_unavailable"
+
+
+# --- 12. identity auto-login retry ---------------------------------------------
+
+
+def test_identity_login_retries_transient_failures(monkeypatch):
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            return httpx.Response(401, json={"detail": "unknown_error"})
+        return httpx.Response(200, json={"access_token": "tok"})
+
+    real = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda *a, **k: real(*a, **{**k, "transport": httpx.MockTransport(handler)}),
+    )
+    monkeypatch.setattr(runner.time, "sleep", lambda *_: None)
+    assert runner._identity_login(identity_base="https://i.test", user="u", password="p") == "tok"
+    assert calls["n"] == 3
+
+
+def test_identity_login_gives_up_after_three_attempts(monkeypatch):
+    real = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda *a, **k: real(
+            *a, **{**k, "transport": httpx.MockTransport(lambda r: httpx.Response(502, text="bad"))}
+        ),
+    )
+    monkeypatch.setattr(runner.time, "sleep", lambda *_: None)
+    assert runner._identity_login(identity_base="https://i.test", user="u", password="p") is None

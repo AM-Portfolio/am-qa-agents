@@ -143,22 +143,33 @@ def _identity_login(
     import httpx
 
     url = f"{str(identity_base).rstrip('/')}/auth/login"
-    try:
-        with httpx.Client(timeout=45.0) as client:
-            resp = client.post(
-                url,
-                json={"username": user, "password": password},
-                headers={
-                    "Accept": "application/json",
-                    "User-Agent": "am-qa-flows/1.0",
-                },
+    # Identity (Keycloak behind Cloudflare) intermittently answers 401/5xx
+    # "unknown_error" on a cold or concurrent login. Retry briefly instead of
+    # letting the first authenticated node go out without a Bearer token.
+    body: Any = None
+    for attempt in range(3):
+        try:
+            with httpx.Client(timeout=45.0) as client:
+                resp = client.post(
+                    url,
+                    json={"username": user, "password": password},
+                    headers={
+                        "Accept": "application/json",
+                        "User-Agent": "am-qa-flows/1.0",
+                    },
+                )
+            if resp.is_success:
+                body = resp.json() if resp.content else {}
+                break
+            logger.warning(
+                "flow auto-login failed %s (attempt %s): %s",
+                resp.status_code, attempt + 1, resp.text[:200],
             )
-        if not resp.is_success:
-            logger.warning("flow auto-login failed %s: %s", resp.status_code, resp.text[:200])
-            return None
-        body = resp.json() if resp.content else {}
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("flow auto-login error: %s", exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("flow auto-login error (attempt %s): %s", attempt + 1, exc)
+        if attempt < 2:
+            time.sleep(2.0 * (attempt + 1))
+    if body is None:
         return None
     if not isinstance(body, dict):
         return None
