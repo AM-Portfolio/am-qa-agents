@@ -601,6 +601,22 @@ def _decode_proxied_body(raw: bytes, content_encoding: str | None = None) -> byt
     return data
 
 
+def _strip_dup_prefix(base: str, rel: str) -> str:
+    """Drop a leading path prefix that ``rel`` repeats from ``base``.
+
+    Many services publish OpenAPI paths that already include the ingress prefix
+    (``/subscriptions/plans``) while the registered target also ends with it
+    (``https://host/subscriptions``); naive joining gives
+    ``/subscriptions/subscriptions/plans``.
+    """
+    from urllib.parse import urlparse
+
+    bp = urlparse(base).path.rstrip("/")
+    if bp and (rel == bp or rel.startswith(bp + "/")):
+        return rel[len(bp) :]
+    return rel
+
+
 async def proxy_try_request(
     service: str,
     environment: str,
@@ -654,7 +670,7 @@ async def proxy_try_request(
 
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         for base in bases:
-            url = f"{base.rstrip('/')}{rel}{q}"
+            url = f"{base.rstrip('/')}{_strip_dup_prefix(base, rel)}{q}"
             last_url = url
             try:
                 resp = await client.request(method.upper(), url, headers=fwd, content=body)
