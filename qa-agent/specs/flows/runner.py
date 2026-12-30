@@ -361,6 +361,21 @@ def _fill_path_template(path: str, args: dict[str, Any]) -> tuple[str, dict[str,
     return out, leftover
 
 
+def _unresolved_template_paths(value: Any, _path: str = "$") -> list[str]:
+    """JSON-paths of string leaves that still contain an unresolved ``{{var}}``."""
+    out: list[str] = []
+    if isinstance(value, str):
+        if "{{" in value and "}}" in value:
+            out.append(_path)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            out.extend(_unresolved_template_paths(v, f"{_path}.{k}"))
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            out.extend(_unresolved_template_paths(v, f"{_path}[{i}]"))
+    return out
+
+
 def looks_like_html(content_type: str | None, text: str | None) -> bool:
     """True when a 2xx reply is really a SPA/ingress HTML page, not an API answer.
 
@@ -456,6 +471,25 @@ def _raw_http_call(
             json_body = leftover
         elif leftover and isinstance(json_body, dict):
             json_body = {**leftover, **json_body}
+    nested = _unresolved_template_paths(json_body)
+    if nested:
+        # Nested body values like {"symbols": ["{{symbol}}"]} must be bound; sending
+        # the literal template makes services reject (or worse, accept) garbage.
+        return {
+            "ok": False,
+            "status": 0,
+            "url": f"{base.rstrip('/')}{filled}",
+            "body": {},
+            "error": {
+                "error": "unresolved_body_placeholder",
+                "paths": nested[:10],
+                "detail": "request body contains {{var}} with no value (capture / variable / dataset)",
+            },
+            "html_response": False,
+            "path": filled,
+            "request_body": None,
+            "request_params": params,
+        }
     url = f"{base.rstrip('/')}{filled}"
     with httpx.Client(timeout=45.0) as client:
         resp = client.request(

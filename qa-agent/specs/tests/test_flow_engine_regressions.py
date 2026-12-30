@@ -210,7 +210,7 @@ def test_k6_script_has_separate_functional_counter():
         service="svc", vus=1, duration="1s", iterations=1,
     )
     assert "new Counter('spt_func_' + s)" in script
-    assert "function statusOk(res, checks)" in script
+    assert "function statusOk(res, checks, api)" in script
 
 
 # --- 7. functional vs performance ----------------------------------------------
@@ -363,3 +363,85 @@ def test_identity_login_gives_up_after_three_attempts(monkeypatch):
     )
     monkeypatch.setattr(runner.time, "sleep", lambda *_: None)
     assert runner._identity_login(identity_base="https://i.test", user="u", password="p") is None
+
+
+# --- 13. nested body placeholders, optional queries, allowed HTML ---------------
+
+
+def test_nested_unresolved_body_placeholder_fails_before_sending(mock_http):
+    seen, _ = mock_http
+    out = runner._raw_http_call(
+        base="https://x.test", method="post", path="/v1/quotes", headers={},
+        args={"body": {"symbols": ["{{symbol}}"], "opts": {"ex": "{{exchange}}"}}},
+    )
+    assert out["ok"] is False and out["status"] == 0
+    assert out["error"]["error"] == "unresolved_body_placeholder"
+    assert "$.symbols[0]" in out["error"]["paths"] and "$.opts.ex" in out["error"]["paths"]
+    assert seen == []
+
+
+def test_nested_body_placeholder_resolved_by_bindings_is_sent(mock_http):
+    seen, _ = mock_http
+    args = runner._merge_body_override({}, {"symbols": ["{{symbol}}"]}, {"symbol": "INFY"})
+    runner._raw_http_call(
+        base="https://x.test", method="post", path="/v1/quotes", headers={}, args=args,
+    )
+    assert seen[-1].method == "POST"
+    assert b"INFY" in seen[-1].content and b"{{" not in seen[-1].content
+
+
+def test_unresolved_optional_query_is_omitted_not_sent_literally(mock_http):
+    seen, _ = mock_http
+    node = {"bind_query": {"status": "{{status}}", "limit": 5}}
+    args = runner._apply_bindings(node, {}, {})
+    assert args == {"limit": 5}  # optional query dropped, bound one kept
+    runner._raw_http_call(
+        base="https://x.test", method="get", path="/v1/orders", headers={}, args=args,
+    )
+    params = dict(seen[-1].url.params)
+    assert params == {"limit": "5"}
+
+
+def test_allow_html_node_flag_passes_html_in_single_node_run(mock_http, monkeypatch):
+    _, responses = mock_http
+    responses["/landing"] = httpx.Response(
+        200, headers={"content-type": "text/html"}, text="<!doctype html><html></html>"
+    )
+    monkeypatch.setattr(runner, "_service_base_url", lambda *a, **k: "https://x.test")
+    base_node = {
+        "id": "n1", "kind": "raw_http", "service": "am-x", "method": "get",
+        "path": "/landing", "expect_status": [200],
+    }
+    kw = dict(user="", password="", identity_base="https://i.test", gateway_host="https://x.test",
+              access_token=None, merged_vars={}, tools=[])
+    bad = runner._invoke_single_node(dict(base_node), **kw)
+    assert bad["ok"] is False and "html_response" in str(bad["error"])
+    good = runner._invoke_single_node({**base_node, "allow_html": True}, **kw)
+    assert good["ok"] is True
+
+
+def test_k6_script_fails_html_200_unless_allowed():
+    script = generate_k6_script(
+        [{"id": "q", "method": "GET", "path": "/q"}], service="svc", vus=1, duration="1s", iterations=1
+    )
+    assert "function isHtmlResponse(res, api)" in script
+    assert "'not an HTML page'" in script
+    assert "if (api && api.allow_html) return false;" in script
+    assert "isHtmlResponse(res, api)) return false;" in script  # functional verdict
+
+
+def test_k6_script_is_syntactically_valid_js():
+    import shutil, subprocess, tempfile, os
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = generate_k6_script(
+        [{"id": "q", "method": "POST", "path": "/q", "body": {"a": 1}}],
+        service="svc", vus=1, duration="1s", iterations=1,
+    )
+    # k6 uses ES modules; check syntax only.
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "s.mjs")
+        open(f, "w", encoding="utf-8").write(script)
+        r = subprocess.run([node, "--check", f], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

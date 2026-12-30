@@ -80,9 +80,9 @@ export const options = {{
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
 }};
 
-function runCheck(res, checks, durationMs) {{
+function runCheck(res, checks, durationMs, api) {{
   const rules = checks && checks.length ? checks : ['status_2xx'];
-  let ok = true;
+  let ok = check(res, {{ 'not an HTML page': (r) => !isHtmlResponse(r, api) }});
   for (const rule of rules) {{
     if (rule === 'status_2xx') {{
       ok = check(res, {{ 'status 2xx': (r) => r.status >= 200 && r.status < 300 }}) && ok;
@@ -100,9 +100,19 @@ function runCheck(res, checks, durationMs) {{
   return ok;
 }}
 
+// A 2xx HTML page is an ingress/SPA fall-through, not an API answer.
+function isHtmlResponse(res, api) {{
+  if (api && api.allow_html) return false;
+  const ct = String((res.headers && (res.headers['Content-Type'] || res.headers['content-type'])) || '').toLowerCase();
+  if (ct.indexOf('text/html') !== -1 || ct.indexOf('application/xhtml') !== -1) return true;
+  const head = String(res.body || '').slice(0, 256).replace(/^\s+/, '').toLowerCase();
+  return head.indexOf('<!doctype html') === 0 || head.indexOf('<html') === 0;
+}}
+
 // Functional verdict (status rules only). Latency is judged separately so a slow
 // but correct endpoint is reported as a performance finding, not a functional one.
-function statusOk(res, checks) {{
+function statusOk(res, checks, api) {{
+  if (res.status >= 200 && res.status < 400 && isHtmlResponse(res, api)) return false;
   const rules = checks && checks.length ? checks : ['status_2xx'];
   for (const rule of rules) {{
     if (rule === 'status_2xx') {{
@@ -247,7 +257,7 @@ function doRequest(api) {{
       res = http.get(url, params);
   }}
   const durationMs = Date.now() - start;
-  const passed = runCheck(res, api.checks, durationMs);
+  const passed = runCheck(res, api.checks, durationMs, api);
   if (sptDur[api.id]) sptDur[api.id].add(durationMs);
   if (sptHttp[api.id]) sptHttp[api.id].add(res.status);
   if (sptReqs[api.id]) sptReqs[api.id].add(1);
@@ -258,7 +268,7 @@ function doRequest(api) {{
     : res.status >= 500 && res.status < 600 ? '5xx' : 'other';
   if (sptStatus[api.id] && sptStatus[api.id][statusFamily]) sptStatus[api.id][statusFamily].add(1);
   if (!passed && sptFails[api.id]) sptFails[api.id].add(1);
-  if (!statusOk(res, api.checks) && sptFunc[api.id]) sptFunc[api.id].add(1);
+  if (!statusOk(res, api.checks, api) && sptFunc[api.id]) sptFunc[api.id].add(1);
   postSample(api, url, params.headers, api.body, res, durationMs, passed);
   // Fine-grained progress so UI moves during slow multi-API iterations
   reportProgress({{ event: 'api', api_id: api.id }});

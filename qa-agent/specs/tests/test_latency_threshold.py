@@ -35,7 +35,7 @@ def test_generated_k6_script_checks_response_duration():
     assert "timeout: REQUEST_TIMEOUT" in script
     assert "new Counter('spt_slow_' + s)" in script
     assert "response <= 3000ms" in script
-    assert "runCheck(res, api.checks, durationMs)" in script
+    assert "runCheck(res, api.checks, durationMs, api)" in script
     assert "api.resolved_path || api.path" in script
 
 
