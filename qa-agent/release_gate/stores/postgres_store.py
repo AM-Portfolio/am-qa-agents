@@ -48,8 +48,11 @@ class PostgresWorkflowLedger:
         self._engine: Engine = create_engine(
             self._url,
             pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=10,
+            # Small pools: the shared dev Postgres runs out of connection slots
+            # (QA used to take up to 30 per pod across two engines).
+            pool_size=int(os.environ.get("QA_DB_POOL_SIZE", "2")),
+            max_overflow=int(os.environ.get("QA_DB_MAX_OVERFLOW", "2")),
+            pool_recycle=300,
             future=True,
         )
         self._lock = Lock()

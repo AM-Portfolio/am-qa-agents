@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator, Literal
 
+import os
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -46,8 +47,9 @@ def get_engine() -> Engine:
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
     else:
-        kwargs["pool_size"] = 5
-        kwargs["max_overflow"] = 10
+        kwargs["pool_size"] = int(os.environ.get("QA_DB_POOL_SIZE", "2"))
+        kwargs["max_overflow"] = int(os.environ.get("QA_DB_MAX_OVERFLOW", "2"))
+        kwargs["pool_recycle"] = 300
         kwargs["pool_pre_ping"] = True
     _engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
