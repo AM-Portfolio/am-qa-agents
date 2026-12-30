@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -217,6 +218,10 @@ async def execute_run(
     if not cfg.get("service"):
         cfg["service"] = settings.default_service or ""
 
+    # Keep the saved profile's own name for attribution: the composed label below
+    # is shared by every profile of a service and made runs indistinguishable.
+    if not cfg.get("profile_name"):
+        cfg["profile_name"] = cfg.get("name")
     # Run label is service-scoped; seed templates stay generic (template-*).
     cfg["name"] = compose_run_display_name(
         service=str(cfg.get("service") or ""),
@@ -246,6 +251,9 @@ async def execute_run(
         profile = "load"
     cfg = apply_run_profile(cfg, profile)
 
+    # Never trust provenance that may have been copied into a mutable saved config.
+    # Recreate it from the payload set actually resolved for this run below.
+    cfg.pop("dataset_provenance", None)
     set_ver = body.payload_set_version
     if set_ver is None:
         set_ver = cfg.get("payload_set_version")
@@ -253,6 +261,23 @@ async def execute_run(
             set_ver = ((cfg.get("payloads") or {}).get("payload_set_version"))
     if set_ver is not None:
         cfg = apply_payload_set(cfg, int(set_ver))
+    dataset_provenance = cfg.get("dataset_provenance")
+    if not isinstance(dataset_provenance, dict):
+        # A version may be inherited from an older config even when the current
+        # service no longer has that set on disk. Preserve the requested pin and
+        # make the unresolved state explicit for the report.
+        dataset_provenance = (
+            {
+                "service": cfg.get("service") or settings.default_service or "",
+                "payload_set_version": int(set_ver) if set_ver is not None else None,
+                "resolution": "unresolved",
+                "recorded": False,
+            }
+            if set_ver is not None
+            else None
+        )
+    if dataset_provenance:
+        cfg["dataset_provenance"] = dict(dataset_provenance)
     if body.payload_refs:
         cfg = apply_payload_refs(cfg, body.payload_refs)
 
@@ -384,7 +409,9 @@ async def execute_run(
         "runner": "ui-test-agent" if test_type == "playwright" else "k6-local",
         "run_profile": cfg.get("run_profile") or "load",
         "config_id": cfg.get("id"),
-        "config_name": cfg.get("name", "unnamed"),
+        "config_name": cfg.get("profile_name") or cfg.get("name", "unnamed"),
+        "profile_name": cfg.get("profile_name"),
+        "display_name": cfg.get("name"),
         "service": cfg.get("service") or settings.default_service or "",
         "environment": cfg.get("environment", settings.default_environment),
         "openapi_version": cfg.get("openapi_version"),
@@ -393,6 +420,7 @@ async def execute_run(
         "ui_suite": cfg.get("ui_suite"),
         "suite": cfg.get("suite") or cfg.get("ui_suite"),
         "api_pack": cfg.get("api_pack"),
+        "dataset_provenance": dataset_provenance,
         "triggered_by": body.triggered_by,
         **ci_prov,
         "target_url": cfg.get("target_url") or settings.poc_target_url,
@@ -418,6 +446,7 @@ async def execute_run(
                 "ui_suite": cfg.get("ui_suite"),
                 "suite": cfg.get("suite") or cfg.get("ui_suite"),
                 "api_pack": cfg.get("api_pack"),
+                "dataset_provenance": dataset_provenance,
             },
             "apis_tested": apis_tested,
         },
@@ -484,6 +513,15 @@ async def execute_run(
                     run_id=run_id,
                     progress=on_progress,
                 )
+                if dataset_provenance:
+                    record["dataset_provenance"] = dict(dataset_provenance)
+                    payloads_used = dict(record.get("payloads_used") or {})
+                    payloads_used["dataset_provenance"] = dict(dataset_provenance)
+                    run_params = dict(payloads_used.get("run_params") or {})
+                    run_params["payload_set_version"] = dataset_provenance.get("payload_set_version")
+                    run_params["dataset_provenance"] = dict(dataset_provenance)
+                    payloads_used["run_params"] = run_params
+                    record["payloads_used"] = payloads_used
                 record["started_at"] = started_at
                 record.update(audit)
                 # k6 finalize rebuilds payloads_used without CI fields — restore them.
@@ -539,4 +577,16 @@ def execute_run_sync(
         triggered_by=triggered_by,
         wait=wait,
     )
-    return asyncio.run(execute_run(body, caller=caller or Caller(role="agent")))
+    async def _execute() -> dict[str, Any]:
+        return await execute_run(body, caller=caller or Caller(role="agent"))
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_execute())
+
+    # MCP tool dispatch can already be inside an event loop. Keep this sync
+    # compatibility wrapper safe by running its coroutine on a dedicated loop
+    # in another thread instead of calling asyncio.run() on the active loop.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, _execute()).result()

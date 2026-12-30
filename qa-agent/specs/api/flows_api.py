@@ -37,6 +37,8 @@ class CredentialUpsert(BaseModel):
 
 class FlowUpsert(BaseModel):
     id: Optional[str] = None
+    schema_version: Optional[int] = None
+    ui_profile: Optional[str] = None
     title: str = ""
     gate: str = "prod_safe"
     credential_id: Optional[str] = None
@@ -51,6 +53,11 @@ class FlowUpsert(BaseModel):
     payload_set_version: Optional[int] = None
     nodes: list[dict[str, Any]] = Field(default_factory=list)
     edges: Optional[list[dict[str, Any]]] = None
+
+
+class UiCatalogImportIn(BaseModel):
+    overwrite: bool = False
+    only: Optional[list[str]] = None
 
 
 class FlowScheduleUpsert(BaseModel):
@@ -323,6 +330,14 @@ def api_disable_schedule(schedule_id: str) -> dict:
     with ThreadPoolExecutor(max_workers=1) as pool:
         sync = pool.submit(_sync).result(timeout=45)
     return {"ok": True, "schedule": row, "sync": sync}
+
+
+@router.post("/api/flows/import-ui-catalog")
+def api_import_ui_catalog(body: UiCatalogImportIn) -> dict:
+    """Import ui-test catalog flows as unified authored flows (idempotent)."""
+    from specs.flows.ui_import import import_ui_catalog
+
+    return import_ui_catalog(overwrite=body.overwrite, only=body.only)
 
 
 @router.post("/api/flows")

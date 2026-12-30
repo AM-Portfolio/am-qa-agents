@@ -45,12 +45,12 @@ def resolve_database_url() -> str:
 class PostgresWorkflowLedger:
     def __init__(self, url: str | None = None) -> None:
         self._url = url or resolve_database_url()
+        from common.db_pool import postgres_engine_kwargs
+
         self._engine: Engine = create_engine(
             self._url,
-            pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=10,
             future=True,
+            **postgres_engine_kwargs("am-qa-agents-release-gate"),
         )
         self._lock = Lock()
         self._init()

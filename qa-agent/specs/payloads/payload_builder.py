@@ -183,6 +183,10 @@ def build_request_from_operation(
         ex = example_from_param(param, components)
         if ex is None:
             continue
+        # An optional query param with no spec-provided value would only get the
+        # generic "example" string, which real services reject (HTTP 400). Omit it.
+        if where == "query" and not param.get("required") and ex == "example":
+            continue
         if param.get("example") is not None or (param.get("schema") or {}).get("example") is not None:
             if source == "schema":
                 source = "example"

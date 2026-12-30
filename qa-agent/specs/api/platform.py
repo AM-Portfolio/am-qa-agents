@@ -4,6 +4,7 @@ import asyncio
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from specs.load import load_ops
 from specs.load.assets import scripts_bundle
@@ -45,10 +46,14 @@ _TRY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 
 
 @router.get("/health")
-async def health() -> dict:
+async def health(
+    details: bool = Query(default=False, description="Include DB latency and run counts"),
+) -> dict:
+    if not details:
+        return {"status": "ok", "service": settings.app_name}
     from specs.services import health as svc_health
 
-    return svc_health()
+    return await asyncio.to_thread(svc_health)
 
 
 @router.get("/ready")
@@ -737,6 +742,9 @@ async def api_payloads_generate_all(body: PayloadGenerateAllRequest) -> dict:
         allow_llm=body.allow_llm,
         prefer_stored=body.prefer_stored,
         max_attempts=body.max_attempts,
+        payload_set_version=body.payload_set_version,
+        variables=body.variables,
+        methods=body.methods,
     )
 
 
@@ -976,6 +984,40 @@ async def api_service_try_proxy(
         status_code=int(result.get("status_code") or 502),
         headers=result.get("headers") or {"content-type": "application/json"},
     )
+
+
+class CustomTryRequest(BaseModel):
+    method: str = "GET"
+    url: str
+    headers: dict[str, str] = Field(default_factory=dict)
+    body: str | None = None
+    timeout_seconds: float | None = None
+
+
+@router.get("/api/try/allowed-hosts")
+async def api_try_allowed_hosts() -> dict:
+    """Hosts the custom-request proxy may reach (registered dev/preprod targets + admin list)."""
+    from specs.catalog.custom_try import allowed_hosts
+
+    return {"hosts": allowed_hosts()}
+
+
+@router.post("/api/try/proxy")
+async def api_try_proxy(body: CustomTryRequest) -> JSONResponse:
+    """Postman-style single request to any allow-listed dev/preprod host (not catalog-bound)."""
+    from specs.catalog.custom_try import CustomTryError, send_custom_request
+
+    try:
+        result = await send_custom_request(
+            body.method,
+            body.url,
+            headers=body.headers,
+            body=body.body,
+            timeout_s=body.timeout_seconds,
+        )
+    except CustomTryError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=exc.status)
+    return JSONResponse(result)
 
 
 @router.get("/api/scripts")

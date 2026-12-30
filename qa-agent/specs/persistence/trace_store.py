@@ -92,12 +92,16 @@ def _group_metrics(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
             }
             if duration.get("avg") is not None and float(duration.get("avg") or 0) > 0:
                 row["duration_ms"] = round(float(duration.get("avg") or 0), 2)
-            if duration.get("p(90)") is not None and float(duration.get("p(90)") or 0) > 0:
-                row["duration_p90_ms"] = round(float(duration.get("p(90)") or 0), 2)
-            if duration.get("min") is not None:
-                row["duration_min_ms"] = round(float(duration.get("min") or 0), 2)
-            if duration.get("max") is not None:
-                row["duration_max_ms"] = round(float(duration.get("max") or 0), 2)
+            for source, target in (
+                ("min", "duration_min_ms"),
+                ("med", "duration_p50_ms"),
+                ("p(90)", "duration_p90_ms"),
+                ("p(95)", "duration_p95_ms"),
+                ("p(99)", "duration_p99_ms"),
+                ("max", "duration_max_ms"),
+            ):
+                if duration.get(source) is not None:
+                    row[target] = round(float(duration[source] or 0), 2)
             out[name] = row
         for child in group.get("groups") or []:
             if isinstance(child, dict):
@@ -124,6 +128,13 @@ def _metrics_by_api_name(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
         ("spt_http_", "http"),
         ("spt_reqs_", "reqs"),
         ("spt_fails_", "fails"),
+        ("spt_slow_", "slow"),
+        ("spt_func_", "func"),
+        ("spt_status2xx_", "status2xx"),
+        ("spt_status3xx_", "status3xx"),
+        ("spt_status4xx_", "status4xx"),
+        ("spt_status5xx_", "status5xx"),
+        ("spt_statusother_", "status_other"),
     )
     for key, val in metrics.items():
         if not isinstance(val, dict):
@@ -142,12 +153,16 @@ def _metrics_by_api_name(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
             if kind == "duration":
                 if values.get("avg") is not None:
                     row["duration_ms"] = round(float(values.get("avg") or 0), 2)
-                if values.get("p(90)") is not None:
-                    row["duration_p90_ms"] = round(float(values.get("p(90)") or 0), 2)
-                if values.get("min") is not None:
-                    row["duration_min_ms"] = round(float(values.get("min") or 0), 2)
-                if values.get("max") is not None:
-                    row["duration_max_ms"] = round(float(values.get("max") or 0), 2)
+                for source, target in (
+                    ("min", "duration_min_ms"),
+                    ("med", "duration_p50_ms"),
+                    ("p(90)", "duration_p90_ms"),
+                    ("p(95)", "duration_p95_ms"),
+                    ("p(99)", "duration_p99_ms"),
+                    ("max", "duration_max_ms"),
+                ):
+                    if values.get(source) is not None:
+                        row[target] = round(float(values[source] or 0), 2)
             elif kind == "http":
                 # Gauge last/value
                 status = values.get("value")
@@ -162,9 +177,21 @@ def _metrics_by_api_name(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 count = int(values.get("count", 0) or 0)
                 if count:
                     row["request_count"] = count
+                if values.get("rate") is not None:
+                    row["rps"] = round(float(values["rate"] or 0), 2)
             elif kind == "fails":
                 fails = int(values.get("count", 0) or 0)
                 row["fail_count"] = fails
+            elif kind == "slow":
+                row["over_3000_count"] = int(values.get("count", 0) or 0)
+            elif kind == "func":
+                row["functional_fail_count"] = int(values.get("count", 0) or 0)
+            elif kind.startswith("status"):
+                status_counts = row.setdefault("http_status_counts", {})
+                status_key = kind.removeprefix("status").removeprefix("_")
+                status_counts[status_key] = int(
+                    values.get("count", 0) or 0
+                )
             break
     return out
 
@@ -188,12 +215,16 @@ def _metrics_by_tag(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
         if metric_name in ("http_req_duration", "spt_api_duration") or metric_name.startswith("spt_dur_"):
             if values.get("avg") is not None:
                 row["duration_ms"] = round(float(values.get("avg") or 0), 2)
-            if values.get("p(90)") is not None:
-                row["duration_p90_ms"] = round(float(values.get("p(90)") or 0), 2)
-            if values.get("min") is not None:
-                row["duration_min_ms"] = round(float(values.get("min") or 0), 2)
-            if values.get("max") is not None:
-                row["duration_max_ms"] = round(float(values.get("max") or 0), 2)
+            for source, target in (
+                ("min", "duration_min_ms"),
+                ("med", "duration_p50_ms"),
+                ("p(90)", "duration_p90_ms"),
+                ("p(95)", "duration_p95_ms"),
+                ("p(99)", "duration_p99_ms"),
+                ("max", "duration_max_ms"),
+            ):
+                if values.get(source) is not None:
+                    row[target] = round(float(values[source] or 0), 2)
         if metric_name == "http_req_failed":
             rate = float(values.get("rate", 0) or 0)
             row["error_rate"] = round(rate * 100, 2)
@@ -201,10 +232,40 @@ def _metrics_by_tag(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
             count = int(values.get("count", 0) or 0)
             if count:
                 row["request_count"] = count
+            if values.get("rate") is not None:
+                row["rps"] = round(float(values["rate"] or 0), 2)
         if metric_name == "spt_api_fails" or metric_name.startswith("spt_fails_"):
             fails = int(values.get("count", 0) or 0)
             row["fail_count"] = fails
     return out
+
+
+def _split_functional_performance(row: dict[str, Any], trace: dict[str, Any] | None) -> None:
+    """Report correctness and latency separately; ``checks_passed`` stays the AND.
+
+    A slow-but-correct endpoint must show as functionally green with a
+    performance violation, never be hidden by dropping it from the profile.
+    """
+    reqs = int(row.get("request_count") or 0)
+    slow = row.get("over_3000_count")
+    if slow is None:
+        dur = (row.get("duration_max_ms") if row.get("duration_max_ms") is not None
+               else ((trace or {}).get("timings") or {}).get("duration_ms"))
+        slow = 1 if dur is not None and float(dur) > MAX_RESPONSE_TIME_MS else 0
+    slow = int(slow or 0)
+    func_fail = row.get("functional_fail_count")
+    if func_fail is None:
+        counts = row.get("http_status_counts")
+        if isinstance(counts, dict) and counts:
+            func_fail = sum(int(v or 0) for k, v in counts.items() if k != "2xx")
+        else:
+            fail = int(row.get("fail_count") or 0)
+            func_fail = max(0, fail - slow) if slow else fail
+    func_fail = int(func_fail or 0)
+    row["functional_fail_count"] = func_fail
+    row["functional_passed"] = reqs > 0 and func_fail == 0
+    row["performance_violation_count"] = slow
+    row["performance_passed"] = slow == 0
 
 
 def build_api_index(
@@ -259,6 +320,12 @@ def build_api_index(
                     continue
                 if v is not None:
                     row[k] = v
+        # Per-request custom counters are the source of truth. k6 group checks
+        # count individual assertions (status and SLA), not requests.
+        if row.get("request_count") is not None and row.get("fail_count") is not None:
+            row["pass_count"] = max(
+                0, int(row["request_count"]) - int(row["fail_count"])
+            )
         if aid in trace_by_api:
             tr = trace_by_api[aid]
             row.setdefault("status", (tr.get("response") or {}).get("status"))
@@ -291,6 +358,7 @@ def build_api_index(
                 row["status"] = "err"
         if "checks_passed" not in row:
             row["checks_passed"] = int(row.get("fail_count") or 0) == 0 and int(row.get("request_count") or 0) > 0
+        _split_functional_performance(row, trace_by_api.get(aid))
         by_id[aid] = row
 
     for aid, tr in trace_by_api.items():
@@ -347,7 +415,17 @@ def save_traces_file(path: Path, rows: list[dict[str, Any]]) -> None:
     path.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
 
 
-def _checks_passed(status: int, checks: list[str] | None) -> bool:
+MAX_RESPONSE_TIME_MS = 3000
+
+
+def _request_path(api: dict[str, Any]) -> str:
+    """Return a concrete path when the catalog resolved OpenAPI parameters."""
+    return str(api.get("resolved_path") or api.get("path") or "/")
+
+
+def _checks_passed(
+    status: int, checks: list[str] | None, duration_ms: float | None = None
+) -> bool:
     rules = checks or ["status_2xx"]
     for rule in rules:
         if rule == "status_2xx":
@@ -362,7 +440,7 @@ def _checks_passed(status: int, checks: list[str] | None) -> bool:
                 continue
             if status != int(suffix):
                 return False
-    return True
+    return duration_ms is None or duration_ms <= MAX_RESPONSE_TIME_MS
 
 
 async def capture_traces_http(
@@ -370,7 +448,7 @@ async def capture_traces_http(
     apis: list[dict[str, Any]],
     *,
     body_max: int = 8000,
-    timeout: float = 30.0,
+    timeout: float = 120.0,
 ) -> list[dict[str, Any]]:
     """Fetch each API once after k6 to store request/response traces (debug profile)."""
     import time
@@ -382,7 +460,7 @@ async def capture_traces_http(
     async with httpx.AsyncClient(timeout=timeout) as client:
         for api in apis:
             aid = str(api.get("id", ""))
-            path = str(api.get("path", "/"))
+            path = _request_path(api)
             url = root + path
             params = api.get("query") or {}
             headers = dict(api.get("headers") or {})
@@ -401,7 +479,9 @@ async def capture_traces_http(
                 text = response.text
                 if len(text) > body_max:
                     text = text[:body_max] + "…[truncated]"
-                passed = _checks_passed(response.status_code, api.get("checks"))
+                passed = _checks_passed(
+                    response.status_code, api.get("checks"), duration_ms
+                )
                 traces.append(
                     {
                         "api_id": aid,

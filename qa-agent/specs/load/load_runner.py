@@ -560,6 +560,7 @@ async def run_k6_local(
     progress: ProgressCb | None = None,
 ) -> dict[str, Any]:
     run_id = run_id or str(uuid.uuid4())
+    dataset_provenance = config.get("dataset_provenance")
     started = datetime.now(timezone.utc).isoformat()
     process_registry.begin_run(run_id)
     profile = _run_profile(config)
@@ -594,7 +595,8 @@ async def run_k6_local(
             "runner": "ui-test-agent",
             "run_profile": profile,
             "config_id": config.get("id"),
-            "config_name": config.get("name", "unnamed"),
+            "config_name": config.get("profile_name") or config.get("name", "unnamed"),
+            "profile_name": config.get("profile_name"),
             "service": service,
             "environment": env,
             "test_type": "playwright",
@@ -606,12 +608,14 @@ async def run_k6_local(
             "api_count": 0,
             "payloads_used": {
                 "bench_run": {},
+                "dataset_provenance": dataset_provenance,
                 "playwright_import": (config.get("payloads") or {}).get("playwright_import") or {},
                 "run_params": {
                     "profile": profile,
                     "ui_profile": config.get("ui_profile"),
                     "ui_suite": config.get("ui_suite"),
                     "triggered_by": triggered_by,
+                    "dataset_provenance": dataset_provenance,
                 },
             },
             "steps": [],
@@ -687,7 +691,8 @@ async def run_k6_local(
             "passed": False,
             "runner": "k6-local",
             "run_profile": profile,
-            "config_name": config.get("name", "unnamed"),
+            "config_name": config.get("profile_name") or config.get("name", "unnamed"),
+            "profile_name": config.get("profile_name"),
             "service": config.get("service") or settings.default_service or "",
             "environment": config.get("environment", settings.default_environment),
             "test_type": config.get("test_type", "k6"),
@@ -739,7 +744,8 @@ async def run_k6_local(
         "runner": "k6-local",
         "run_profile": profile,
         "config_id": config.get("id"),
-        "config_name": config.get("name", "unnamed"),
+        "config_name": config.get("profile_name") or config.get("name", "unnamed"),
+        "profile_name": config.get("profile_name"),
         "service": config.get("service") or settings.default_service or "",
         "environment": config.get("environment", settings.default_environment),
         "test_type": config.get("test_type", "k6"),
@@ -756,6 +762,7 @@ async def run_k6_local(
             "playwright_import": payloads.get("playwright_import") or {},
             "bench_run": bench,
             "auth_env": sanitize_auth_env(payloads.get("auth_env")),
+            "dataset_provenance": dataset_provenance,
             "run_params": {
                 "profile": profile,
                 "vus": bench.get("vus"),
@@ -766,6 +773,7 @@ async def run_k6_local(
                 "max_duration_cap_s": settings.max_duration_seconds,
                 "triggered_by": triggered_by,
                 **ci_prov,
+                "dataset_provenance": dataset_provenance,
             },
             "har_stub": payloads.get("har_stub"),
             "api_overrides": payloads.get("api_overrides") or [],
@@ -1038,6 +1046,18 @@ async def run_k6_local(
                     result["api_count"] = len(api_index)
                     result["api_pass_count"] = len([a for a in api_index if a.get("checks_passed")])
                     result["api_fail_count"] = len([a for a in api_index if a.get("checks_passed") is False])
+                    # Correctness and latency reported separately (checks_passed = both).
+                    result["api_functional_fail_count"] = len(
+                        [a for a in api_index if a.get("functional_passed") is False]
+                    )
+                    result["api_performance_fail_count"] = len(
+                        [a for a in api_index if a.get("performance_passed") is False]
+                    )
+                    result["functional_passed"] = result["api_functional_fail_count"] == 0
+                    result["performance_passed"] = result["api_performance_fail_count"] == 0
+                    sel = config.get("_selection_report")
+                    if isinstance(sel, dict):
+                        result["api_selection"] = sel
                     result["artifacts"] = artifacts
                 else:
                     steps[-1] = {
@@ -1299,6 +1319,8 @@ def _metrics_from_k6_summary(report: dict[str, Any]) -> dict[str, Any]:
             if "count" in stats:
                 out["throughput.requestCount"] = int(stats["count"])
         if key == "http_req_duration":
+            if "min" in stats:
+                out["responseTime.min"] = round(float(stats["min"]), 2)
             if "med" in stats:
                 out["responseTime.p50"] = round(float(stats["med"]), 2)
             if "p(90)" in stats:
@@ -1309,6 +1331,8 @@ def _metrics_from_k6_summary(report: dict[str, Any]) -> dict[str, Any]:
                 out["responseTime.p99"] = round(float(stats["p(99)"]), 2)
             if "avg" in stats:
                 out["responseTime.avg"] = round(float(stats["avg"]), 2)
+            if "max" in stats:
+                out["responseTime.max"] = round(float(stats["max"]), 2)
         if key == "http_req_failed" and "rate" in stats:
             # k6 rate is 0..1 → percent for SPT dashboards
             out["errorRate"] = round(float(stats["rate"]) * 100, 2)

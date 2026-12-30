@@ -9,6 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from specs.config import settings
+from specs.flows.node_kinds import (
+    API_KINDS,
+    SCHEMA_VERSION,
+    FlowSchemaError,
+    normalize_kind,
+    validate_node_config,
+)
 
 _LOCK = threading.Lock()
 _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,79}$")
@@ -60,6 +67,16 @@ def validate_flow_id(fid: str) -> str:
 
 
 def _normalize_doc(doc: dict[str, Any], *, fid: str) -> dict[str, Any]:
+    sv = doc.get("schema_version")
+    if sv is not None:
+        try:
+            sv_i = int(sv)
+        except (TypeError, ValueError):
+            raise AuthoredFlowError("schema_version must be an integer") from None
+        if sv_i < 1 or sv_i > SCHEMA_VERSION:
+            raise AuthoredFlowError(
+                f"unsupported schema_version {sv_i} (supported: 1..{SCHEMA_VERSION})"
+            )
     nodes_in = doc.get("nodes")
     if not isinstance(nodes_in, list) or not nodes_in:
         raise AuthoredFlowError("nodes required (non-empty list)")
@@ -72,6 +89,18 @@ def _normalize_doc(doc: dict[str, Any], *, fid: str) -> dict[str, Any]:
         if not nid or nid in seen:
             raise AuthoredFlowError(f"duplicate or empty node id {nid!r}")
         seen.add(nid)
+        try:
+            kind = normalize_kind(nid, raw.get("kind"))
+            if kind in API_KINDS:
+                # api_call may carry its fields in `config`; top-level keys win.
+                cfg_in = raw.get("config")
+                if isinstance(cfg_in, dict):
+                    raw = {**cfg_in, **{k: v for k, v in raw.items() if k != "config"}}
+                typed_cfg = None
+            else:
+                typed_cfg = validate_node_config(nid, kind, raw.get("config"))
+        except FlowSchemaError as exc:
+            raise AuthoredFlowError(str(exc)) from exc
         expect = raw.get("expect_status")
         if isinstance(expect, int):
             expect = [expect]
@@ -80,7 +109,7 @@ def _normalize_doc(doc: dict[str, Any], *, fid: str) -> dict[str, Any]:
         nodes.append(
             {
                 "id": nid,
-                "kind": str(raw.get("kind") or "call_tool"),
+                "kind": kind,
                 "service": str(raw.get("service") or "").strip(),
                 "method": str(raw.get("method") or "get").lower(),
                 "path": raw.get("path"),
@@ -107,6 +136,8 @@ def _normalize_doc(doc: dict[str, Any], *, fid: str) -> dict[str, Any]:
                     else None
                 ),
                 "expect_status": expect,
+                "allow_html": bool(raw.get("allow_html")),
+                "no_payload_defaults": bool(raw.get("no_payload_defaults")),
                 "label": raw.get("label") or nid,
                 # Cross-step data feed (am-specs combinations / portal compose).
                 "capture": (
@@ -141,6 +172,10 @@ def _normalize_doc(doc: dict[str, Any], *, fid: str) -> dict[str, Any]:
                 ),
             }
         )
+        if typed_cfg is not None:
+            nodes[-1]["config"] = typed_cfg
+            if kind == "subflow":
+                nodes[-1]["flow_id"] = typed_cfg["flow_id"]
     edges_in = doc.get("edges")
     edges: list[dict[str, Any]] = []
     if isinstance(edges_in, list) and edges_in:
@@ -179,6 +214,7 @@ def _normalize_doc(doc: dict[str, Any], *, fid: str) -> dict[str, Any]:
             pin = None
     return {
         "id": fid,
+        "schema_version": SCHEMA_VERSION,
         "title": str(doc.get("title") or fid),
         "gate": str(doc.get("gate") or "prod_safe"),
         "source": "authored",
@@ -190,6 +226,9 @@ def _normalize_doc(doc: dict[str, Any], *, fid: str) -> dict[str, Any]:
         "env_default": doc.get("env_default"),
         "credential_id": doc.get("credential_id"),
         "api_pack": doc.get("api_pack"),
+        "ui_profile": (str(doc.get("ui_profile")).strip() or None)
+        if doc.get("ui_profile")
+        else None,
         "variables": variables,
         "payload_set_version": pin,
         "nodes": nodes,

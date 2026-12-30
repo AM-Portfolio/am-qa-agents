@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator, Literal
 
+import os
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -46,9 +47,9 @@ def get_engine() -> Engine:
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
     else:
-        kwargs["pool_size"] = 5
-        kwargs["max_overflow"] = 10
-        kwargs["pool_pre_ping"] = True
+        from common.db_pool import postgres_engine_kwargs
+
+        kwargs.update(postgres_engine_kwargs("am-qa-agents-specs"))
     _engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
 
@@ -70,11 +71,39 @@ def get_session_factory() -> sessionmaker[Session]:
     return _SessionLocal
 
 
+def _acquire_with_backoff(session: Session, *, attempts: int = 4) -> None:
+    """Acquire the first connection, backing off on transient capacity errors.
+
+    The shared dev Postgres periodically has no free slots. Retry a few times with
+    exponential backoff (0.5s, 1s, 2s) and then raise the original error: failures
+    are surfaced, never swallowed, and timeouts are not inflated.
+    """
+    import logging
+    import time
+
+    from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
+
+    log = logging.getLogger(__name__)
+    for attempt in range(attempts):
+        try:
+            session.connection()
+            return
+        except (OperationalError, PoolTimeout) as exc:
+            if attempt == attempts - 1:
+                raise
+            delay = 0.5 * (2**attempt)
+            log.warning("db connection unavailable (attempt %s/%s), retry in %.1fs: %s",
+                        attempt + 1, attempts, delay, str(exc).splitlines()[0][:160])
+            session.rollback()
+            time.sleep(delay)
+
+
 @contextmanager
 def get_session() -> Generator[Session, None, None]:
     factory = get_session_factory()
     session = factory()
     try:
+        _acquire_with_backoff(session)
         yield session
         session.commit()
     except Exception:
@@ -113,6 +142,7 @@ def db_health() -> dict:
             "db": "ok",
             "ok": True,
             "url_scheme": database_url().split(":", 1)[0],
+            "pool": __import__("common.db_pool", fromlist=["pool_snapshot"]).pool_snapshot(engine),
         }
     except Exception as exc:
         return {"store": mode, "db": "error", "ok": False, "error": str(exc)}

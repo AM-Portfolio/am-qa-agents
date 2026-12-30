@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from specs.persistence.db.engine import get_session
 from specs.persistence.db.models import IdempotencyKeyRow, ProfileRow, RunDetailRow, RunLiveRow, RunRow
@@ -317,6 +317,9 @@ def list_runs(
             total = session.scalar(select(func.count()).select_from(RunRow).where(where)) or 0
             stmt = (
                 select(RunRow)
+                # One batched query for `live` instead of a lazy SELECT per row (N+1 over
+                # the remote Postgres made /api/runs?limit=50 take 3-5s).
+                .options(selectinload(RunRow.live))
                 .where(where)
                 .order_by(RunRow.started_at.desc())
                 .offset(max(0, int(offset or 0)))
@@ -340,7 +343,12 @@ def list_runs(
             return out, int(total)
 
         # Suite/api_pack live in payloads_used / extra — filter in Python
-        stmt = select(RunRow).where(where).order_by(RunRow.started_at.desc())
+        stmt = (
+            select(RunRow)
+            .options(selectinload(RunRow.live), selectinload(RunRow.detail))
+            .where(where)
+            .order_by(RunRow.started_at.desc())
+        )
         rows = session.scalars(stmt).all()
         detail_by_id: dict[str, RunDetailRow] = {}
         ids = [r.id for r in rows]

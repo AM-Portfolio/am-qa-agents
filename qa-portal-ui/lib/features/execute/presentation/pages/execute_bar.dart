@@ -2,7 +2,9 @@ import 'package:am_design_system/am_design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'dart:async';
 
+import '../../../../core/api/friendly_api_error.dart';
 import '../../../../core/di/injection.dart';
 import '../../data/execute_repository.dart';
 
@@ -123,8 +125,9 @@ class _ExecuteState {
       calls: calls ?? this.calls,
       runProfile: runProfile ?? this.runProfile,
       reportFormats: reportFormats ?? this.reportFormats,
-      openapiVersion:
-          clearOpenapiVersion ? null : (openapiVersion ?? this.openapiVersion),
+      openapiVersion: clearOpenapiVersion
+          ? null
+          : (openapiVersion ?? this.openapiVersion),
       preset: preset ?? this.preset,
       uiProfile: clearUiProfile ? null : (uiProfile ?? this.uiProfile),
       uiSuite: clearUiSuite ? null : (uiSuite ?? this.uiSuite),
@@ -139,6 +142,182 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
   _ExecuteCubit(this._repo) : super(const _ExecuteState());
 
   final ExecuteRepository _repo;
+
+  static const _modernUiServices = <String>[
+    'am-identity',
+    'am-user-platform',
+    'am-portfolio',
+    'am-market-data',
+    'am-trade-management-service',
+    'am-oms',
+    'am-analysis',
+    'am-news',
+    'am-subscription',
+    'am-document-processor',
+    'am-email-extractor',
+    'am-cloudinary-manager',
+    'am-logging',
+    'am-fin-agent',
+    'am-parser',
+    'am-api-gateway',
+  ];
+
+  Future<bool> _waitForRunSlot(String service) async {
+    // QA Dev currently caps the worker at three concurrent SPT runs.
+    for (var attempt = 0; attempt < 600; attempt++) {
+      final running = await _repo.runningRunCount();
+      if (running < 3) return true;
+      if (attempt % 5 == 0) {
+        emit(
+          state.copyWith(
+            message:
+                'Waiting for a Dev run slot for $service ($running/3 active)…',
+          ),
+        );
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    return false;
+  }
+
+  Future<List<String>> runModernUiSuite() async {
+    emit(state.copyWith(busy: true, message: 'Preparing service catalogs…'));
+    final prepared = <String, List<String>>{};
+    final skipped = <String>[];
+    final startedRunIds = <String>[];
+    try {
+      for (var i = 0; i < _modernUiServices.length; i++) {
+        final service = _modernUiServices[i];
+        emit(
+          state.copyWith(
+            message:
+                'Preparing $service (${i + 1}/${_modernUiServices.length})…',
+          ),
+        );
+        try {
+          final catalog = await _repo.serviceApiCatalog(
+            service,
+            environment: 'dev',
+          );
+          final catalogSource = '${catalog['source'] ?? ''}'.toLowerCase();
+          final apis = (catalog['apis'] as List? ?? const [])
+              .whereType<Map>()
+              .map(Map<String, dynamic>.from)
+              .toList();
+          if (catalogSource == 'health-fallback') {
+            final reason = '${catalog['openapi_error'] ?? 'OpenAPI unavailable'}'
+                .split('\n')
+                .first;
+            skipped.add('$service (real API catalog unavailable: $reason)');
+            continue;
+          }
+          final safeApis = apis.where((api) {
+            final method = '${api['method'] ?? ''}'.toUpperCase();
+            return method == 'GET';
+          }).toList();
+          final readyIds = <String>[];
+          for (final api in safeApis) {
+            final id = '${api['id'] ?? api['operationId'] ?? ''}'.trim();
+            final method = '${api['method'] ?? 'GET'}'.toUpperCase();
+            final path = '${api['path'] ?? api['url'] ?? ''}'.trim();
+            if (id.isEmpty || path.isEmpty) continue;
+            final built = await _repo.buildSchemaPayload(
+              service: service,
+              apiId: id,
+              method: method,
+              path: path,
+            );
+            final request = built['request'];
+            if (built['ok'] == true && request is Map) {
+              await _repo.saveSchemaPayload(
+                service: service,
+                apiId: id,
+                request: Map<String, dynamic>.from(request),
+              );
+              readyIds.add(id);
+            }
+          }
+          if (readyIds.isEmpty) {
+            skipped.add('$service (no schema-ready GET APIs)');
+          } else {
+            prepared[service] = readyIds;
+          }
+        } catch (e) {
+          skipped.add('$service (${friendlyApiError(e)})');
+        }
+      }
+
+      for (final entry in prepared.entries) {
+        emit(
+          state.copyWith(
+            message:
+                'Starting ${entry.key} (${startedRunIds.length + 1}/${prepared.length})…',
+          ),
+        );
+        try {
+          final payloadSetVersion = await _repo.activePayloadSetVersion(
+            entry.key,
+          );
+          if (payloadSetVersion == null) {
+            skipped.add('${entry.key} (active payload set unavailable)');
+            continue;
+          }
+          Map<String, dynamic>? out;
+          for (var attempt = 0; attempt < 3; attempt++) {
+            if (!await _waitForRunSlot(entry.key)) {
+              throw StateError('Timed out waiting for a Dev run slot');
+            }
+            try {
+              out = await _repo.execute(
+                service: entry.key,
+                audience: 'developer',
+                environment: 'dev',
+                testType: 'k6',
+                vus: 1,
+                calls: 1,
+                profile: 'debug',
+                apiIds: entry.value,
+                payloadSet: '$payloadSetVersion',
+              );
+              break;
+            } catch (e) {
+              final message = '$e'.toLowerCase();
+              final capacityError =
+                  message.contains('too many concurrent runs') ||
+                  message.contains('429');
+              if (!capacityError || attempt == 2) rethrow;
+              await Future<void>.delayed(const Duration(seconds: 2));
+            }
+          }
+          final runId = '${out?['id'] ?? out?['run_id'] ?? ''}'.trim();
+          if (runId.isEmpty) {
+            skipped.add('${entry.key} (run was not created)');
+            continue;
+          }
+          startedRunIds.add(runId);
+          // The backend persists each run before returning. Continue creating the
+          // remaining service runs, then open Runs so in-flight records are visible.
+        } catch (e) {
+          skipped.add('${entry.key} (${friendlyApiError(e)})');
+        }
+      }
+      final summary =
+          'Started ${startedRunIds.length} service runs'
+          '${skipped.isEmpty ? '' : ' · ${skipped.length} skipped'}';
+      emit(
+        state.copyWith(
+          busy: false,
+          message: skipped.isEmpty
+              ? summary
+              : '$summary. ${skipped.take(3).join(', ')}',
+        ),
+      );
+      return startedRunIds;
+    } catch (e) {
+      emit(state.copyWith(busy: false, message: friendlyApiError(e)));
+      return startedRunIds;
+    }
+  }
 
   Future<void> boot() async {
     try {
@@ -173,7 +352,7 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
       );
       await _syncFromConfig(state.configId);
     } catch (e) {
-      if (!isClosed) emit(state.copyWith(message: e.toString()));
+      if (!isClosed) emit(state.copyWith(message: friendlyApiError(e)));
     }
   }
 
@@ -201,7 +380,9 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
     emit(
       state.copyWith(
         testType: tt.isEmpty ? state.testType : tt,
-        vus: locked ? 1 : (vus is int ? vus : (int.tryParse('$vus') ?? state.vus)),
+        vus: locked
+            ? 1
+            : (vus is int ? vus : (int.tryParse('$vus') ?? state.vus)),
         calls: locked
             ? 1
             : (iters is int ? iters : (int.tryParse('$iters') ?? state.calls)),
@@ -226,21 +407,51 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
 
   void applyPreset(String preset) {
     if (state.audienceLocked) {
-      emit(state.copyWith(preset: preset, vus: 1, calls: 1, message: 'Audience locked to 1×1'));
+      emit(
+        state.copyWith(
+          preset: preset,
+          vus: 1,
+          calls: 1,
+          message: 'Audience locked to 1×1',
+        ),
+      );
       return;
     }
     switch (preset) {
       case 'smoke':
-        emit(state.copyWith(preset: preset, vus: 1, calls: 5, runProfile: 'debug'));
+        emit(
+          state.copyWith(preset: preset, vus: 1, calls: 5, runProfile: 'debug'),
+        );
         break;
       case 'load':
-        emit(state.copyWith(preset: preset, vus: 10, calls: 50, runProfile: 'load'));
+        emit(
+          state.copyWith(
+            preset: preset,
+            vus: 10,
+            calls: 50,
+            runProfile: 'load',
+          ),
+        );
         break;
       case '20u-50':
-        emit(state.copyWith(preset: preset, vus: 20, calls: 50, runProfile: 'load'));
+        emit(
+          state.copyWith(
+            preset: preset,
+            vus: 20,
+            calls: 50,
+            runProfile: 'load',
+          ),
+        );
         break;
       case 'stress':
-        emit(state.copyWith(preset: preset, vus: 50, calls: 200, runProfile: 'load'));
+        emit(
+          state.copyWith(
+            preset: preset,
+            vus: 50,
+            calls: 200,
+            runProfile: 'load',
+          ),
+        );
         break;
       default:
         emit(state.copyWith(preset: 'custom'));
@@ -266,14 +477,16 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
     }
   }
 
-  void setReportFormats(List<String> f) => emit(state.copyWith(reportFormats: f));
+  void setReportFormats(List<String> f) =>
+      emit(state.copyWith(reportFormats: f));
   void setOpenapiVersion(String? v) =>
       emit(state.copyWith(openapiVersion: v, clearOpenapiVersion: v == null));
   void setUiProfile(String? v) =>
       emit(state.copyWith(uiProfile: v, clearUiProfile: v == null));
   void setUiSuite(String? v) =>
       emit(state.copyWith(uiSuite: v, clearUiSuite: v == null));
-  void setSelectedApis(Set<String> ids) => emit(state.copyWith(selectedApiIds: ids));
+  void setSelectedApis(Set<String> ids) =>
+      emit(state.copyWith(selectedApiIds: ids));
 
   Future<String?> run({String? service, String? environment}) async {
     final id = state.configId;
@@ -299,14 +512,16 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
         uiSuite: state.uiSuite,
         reportFormats: state.reportFormats,
         // Empty selection = all OpenAPI APIs for the bound service.
-        apiIds: state.selectedApiIds.isEmpty ? null : state.selectedApiIds.toList(),
+        apiIds: state.selectedApiIds.isEmpty
+            ? null
+            : state.selectedApiIds.toList(),
         openapiVersion: state.openapiVersion,
       );
       final runId = '${out['id'] ?? out['run_id'] ?? ''}';
       emit(state.copyWith(busy: false, message: 'Started', lastRunId: runId));
       return runId;
     } catch (e) {
-      emit(state.copyWith(busy: false, message: e.toString()));
+      emit(state.copyWith(busy: false, message: friendlyApiError(e)));
       return null;
     }
   }
@@ -321,7 +536,7 @@ class _ExecuteCubit extends Cubit<_ExecuteState> {
       await _repo.stopRun(id);
       emit(state.copyWith(message: 'Stop requested', clearLastRun: true));
     } catch (e) {
-      emit(state.copyWith(message: e.toString()));
+      emit(state.copyWith(message: friendlyApiError(e)));
     }
   }
 }
@@ -353,7 +568,9 @@ class _ExecuteBarView extends StatelessWidget {
         return StatefulBuilder(
           builder: (ctx, setLocal) {
             return AlertDialog(
-              title: Text('Pick APIs (${selected.length}/${state.catalogApis.length})'),
+              title: Text(
+                'Pick APIs (${selected.length}/${state.catalogApis.length})',
+              ),
               content: SizedBox(
                 width: 520,
                 height: 420,
@@ -366,9 +583,12 @@ class _ExecuteBarView extends StatelessWidget {
                             selected
                               ..clear()
                               ..addAll(
-                                state.catalogApis.map(
-                                  (a) => '${a['id'] ?? a['operationId'] ?? ''}',
-                                ).where((e) => e.isNotEmpty),
+                                state.catalogApis
+                                    .map(
+                                      (a) =>
+                                          '${a['id'] ?? a['operationId'] ?? ''}',
+                                    )
+                                    .where((e) => e.isNotEmpty),
                               );
                           }),
                           child: const Text('Select all'),
@@ -407,8 +627,14 @@ class _ExecuteBarView extends StatelessWidget {
                 ),
               ),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Apply')),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Apply'),
+                ),
               ],
             );
           },
@@ -430,282 +656,418 @@ class _ExecuteBarView extends StatelessWidget {
             builder: (context, state) {
               final needsUi =
                   state.testType == 'playwright' || state.testType == 'mixed';
-              final cfg = state.selectedConfig;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        'Execute',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              color: AppColors.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                      ),
-                      const SizedBox(width: 8),
-                      Chip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: Icon(
-                          Icons.favorite,
-                          size: 12,
-                          color: apiOk
-                              ? Colors.green
-                              : Theme.of(context).colorScheme.error,
-                        ),
-                        label: Text(
-                          apiOk ? 'api ok' : (apiMessage ?? 'api down'),
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                      ),
-                      const Spacer(),
-                      if (onClearCache != null)
-                        TextButton.icon(
-                          onPressed: onClearCache,
-                          icon: const Icon(Icons.cleaning_services, size: 16),
-                          label: const Text('Clear cache'),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      _dd(
-                        width: 220,
-                        label: 'Config',
-                        value: state.configId,
-                        items: [
-                          for (final c in state.configs)
-                            DropdownMenuItem(
-                              value: '${c['id']}',
-                              child: Text(
-                                _configLabel(c),
-                                overflow: TextOverflow.ellipsis,
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Text(
+                          'Execute',
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(
+                                color: context.colors.actionPrimaryBg,
+                                fontWeight: FontWeight.w700,
                               ),
-                            ),
-                        ],
-                        onChanged: state.busy
-                            ? null
-                            : (v) =>
-                                context.read<_ExecuteCubit>().selectConfig(v),
-                      ),
-                      _dd(
-                        width: 110,
-                        label: 'Preset',
-                        value: state.preset,
-                        items: const [
-                          DropdownMenuItem(value: 'custom', child: Text('custom')),
-                          DropdownMenuItem(value: 'smoke', child: Text('smoke 1×1')),
-                          DropdownMenuItem(value: 'load', child: Text('load 20×50')),
-                          DropdownMenuItem(value: '20u-50', child: Text('20u×50')),
-                          DropdownMenuItem(value: 'stress', child: Text('stress')),
-                        ],
-                        onChanged: state.busy
-                            ? null
-                            : (v) {
-                                if (v != null) {
-                                  context.read<_ExecuteCubit>().applyPreset(v);
-                                }
-                              },
-                      ),
-                      _dd(
-                        width: 120,
-                        label: 'Runner',
-                        value: state.testType,
-                        items: const [
-                          DropdownMenuItem(value: 'k6', child: Text('API (k6)')),
-                          DropdownMenuItem(
-                            value: 'playwright',
-                            child: Text('UI (PW)'),
-                          ),
-                          DropdownMenuItem(value: 'mixed', child: Text('Mixed')),
-                        ],
-                        onChanged: state.busy
-                            ? null
-                            : (v) {
-                                if (v != null) {
-                                  context.read<_ExecuteCubit>().setTestType(v);
-                                }
-                              },
-                      ),
-                      _dd(
-                        width: 100,
-                        label: 'Intensity',
-                        value: state.runProfile,
-                        items: const [
-                          DropdownMenuItem(value: 'debug', child: Text('1-call')),
-                          DropdownMenuItem(value: 'load', child: Text('load')),
-                        ],
-                        onChanged: state.busy
-                            ? null
-                            : (v) {
-                                if (v != null) {
-                                  context.read<_ExecuteCubit>().setRunProfile(v);
-                                }
-                              },
-                      ),
-                      SizedBox(
-                        width: 72,
-                        child: TextFormField(
-                          key: ValueKey('vus-${state.vus}'),
-                          initialValue: '${state.vus}',
-                          enabled: !state.audienceLocked && !state.busy,
-                          decoration: const InputDecoration(
-                            labelText: 'VUs',
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                          ),
-                          keyboardType: TextInputType.number,
-                          onChanged: (v) {
-                            final n = int.tryParse(v);
-                            if (n != null) {
-                              context.read<_ExecuteCubit>().setVus(n);
-                            }
-                          },
                         ),
-                      ),
-                      SizedBox(
-                        width: 80,
-                        child: TextFormField(
-                          key: ValueKey('calls-${state.calls}'),
-                          initialValue: '${state.calls}',
-                          enabled: !state.audienceLocked && !state.busy,
-                          decoration: const InputDecoration(
-                            labelText: 'Calls',
-                            isDense: true,
-                            border: OutlineInputBorder(),
+                        const SizedBox(width: 8),
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: Icon(
+                            Icons.favorite,
+                            size: 12,
+                            color: apiOk
+                                ? context.statusSuccess
+                                : context.statusError,
                           ),
-                          keyboardType: TextInputType.number,
-                          onChanged: (v) {
-                            final n = int.tryParse(v);
-                            if (n != null) {
-                              context.read<_ExecuteCubit>().setCalls(n);
-                            }
-                          },
-                        ),
-                      ),
-                      if (state.testType != 'playwright')
-                        OutlinedButton(
-                          onPressed: state.busy ? null : () => _pickApis(context),
-                          child: Text(
-                            state.selectedApiIds.isEmpty
-                                ? 'APIs: all'
-                                : 'APIs: ${state.selectedApiIds.length}',
+                          label: Text(
+                            apiOk ? 'api ok' : (apiMessage ?? 'api down'),
+                            style: const TextStyle(fontSize: 11),
                           ),
                         ),
-                      if (needsUi) ...[
+                        const SizedBox(width: 8),
                         _dd(
-                          width: 150,
-                          label: 'UI flow',
-                          value: state.uiProfile,
+                          context: context,
+                          width: 240,
+                          menuMaxWidth: 420,
+                          label: 'Config',
+                          value: state.configId,
                           items: [
-                            const DropdownMenuItem(
-                              value: null,
-                              child: Text('(none)'),
-                            ),
-                            for (final id in state.flowIds)
+                            for (final c in state.configs)
                               DropdownMenuItem(
-                                value: id,
-                                child: Text(id, overflow: TextOverflow.ellipsis),
+                                value: '${c['id']}',
+                                child: Text(
+                                  _configLabel(c),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                           ],
                           onChanged: state.busy
                               ? null
                               : (v) => context
-                                  .read<_ExecuteCubit>()
-                                  .setUiProfile(v),
+                                    .read<_ExecuteCubit>()
+                                    .selectConfig(v),
                         ),
+                        const SizedBox(width: 8),
                         _dd(
-                          width: 120,
-                          label: 'UI suite',
-                          value: state.uiSuite,
-                          items: [
-                            const DropdownMenuItem(
-                              value: null,
-                              child: Text('(none)'),
+                          context: context,
+                          width: 110,
+                          label: 'Preset',
+                          value: state.preset,
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'custom',
+                              child: Text('custom'),
                             ),
-                            for (final id in state.suiteIds)
-                              DropdownMenuItem(value: id, child: Text(id)),
-                            const DropdownMenuItem(
+                            DropdownMenuItem(
                               value: 'smoke',
-                              child: Text('smoke'),
+                              child: Text('smoke 1×1'),
                             ),
-                            const DropdownMenuItem(
-                              value: 'release_gate',
-                              child: Text('release_gate'),
+                            DropdownMenuItem(
+                              value: 'load',
+                              child: Text('load 20×50'),
+                            ),
+                            DropdownMenuItem(
+                              value: '20u-50',
+                              child: Text('20u×50'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'stress',
+                              child: Text('stress'),
                             ),
                           ],
                           onChanged: state.busy
                               ? null
-                              : (v) =>
-                                  context.read<_ExecuteCubit>().setUiSuite(v),
-                        ),
-                      ],
-                      FilledButton.icon(
-                        onPressed: state.busy
-                            ? null
-                            : () async {
-                                // Prefer service from /services/:id or /specs?spec=
-                                final loc = GoRouterState.of(context).uri;
-                                String? routeService;
-                                final path = loc.path;
-                                final m = RegExp(r'^/services/([^/]+)').firstMatch(path);
-                                if (m != null) {
-                                  routeService = Uri.decodeComponent(m.group(1)!);
-                                } else {
-                                  final spec = loc.queryParameters['spec'];
-                                  if (spec != null && spec.isNotEmpty) {
-                                    routeService = spec;
-                                  }
-                                }
-                                final env = loc.queryParameters['env'];
-                                final id = await context.read<_ExecuteCubit>().run(
-                                      service: routeService,
-                                      environment: env,
+                              : (v) {
+                                  if (v != null) {
+                                    context.read<_ExecuteCubit>().applyPreset(
+                                      v,
                                     );
-                                if (id != null &&
-                                    id.isNotEmpty &&
-                                    context.mounted) {
-                                  context.go('/runs/$id');
-                                }
-                              },
-                        icon: state.busy
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.play_arrow, size: 18),
-                        label: const Text('Run'),
-                      ),
-                      if (state.lastRunId != null)
+                                  }
+                                },
+                        ),
+                        const SizedBox(width: 8),
+                        _dd(
+                          context: context,
+                          width: 110,
+                          label: 'Runner',
+                          value: state.testType,
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'k6',
+                              child: Text('API (k6)'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'playwright',
+                              child: Text('UI (PW)'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'mixed',
+                              child: Text('Mixed'),
+                            ),
+                          ],
+                          onChanged: state.busy
+                              ? null
+                              : (v) {
+                                  if (v != null) {
+                                    context.read<_ExecuteCubit>().setTestType(
+                                      v,
+                                    );
+                                  }
+                                },
+                        ),
+                        const SizedBox(width: 8),
+                        _dd(
+                          context: context,
+                          width: 100,
+                          label: 'Intensity',
+                          value: state.runProfile,
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'debug',
+                              child: Text('1-call'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'load',
+                              child: Text('load'),
+                            ),
+                          ],
+                          onChanged: state.busy
+                              ? null
+                              : (v) {
+                                  if (v != null) {
+                                    context.read<_ExecuteCubit>().setRunProfile(
+                                      v,
+                                    );
+                                  }
+                                },
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 68,
+                          height: 48,
+                          child: TextFormField(
+                            key: ValueKey('vus-${state.vus}'),
+                            initialValue: '${state.vus}',
+                            enabled: !state.audienceLocked && !state.busy,
+                            decoration: InputDecoration(
+                              labelText: 'VUs',
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: AppRadii.input,
+                              ),
+                            ),
+                            keyboardType: TextInputType.number,
+                            onChanged: (v) {
+                              final n = int.tryParse(v);
+                              if (n != null) {
+                                context.read<_ExecuteCubit>().setVus(n);
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 72,
+                          height: 48,
+                          child: TextFormField(
+                            key: ValueKey('calls-${state.calls}'),
+                            initialValue: '${state.calls}',
+                            enabled: !state.audienceLocked && !state.busy,
+                            decoration: InputDecoration(
+                              labelText: 'Calls',
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: AppRadii.input,
+                              ),
+                            ),
+                            keyboardType: TextInputType.number,
+                            onChanged: (v) {
+                              final n = int.tryParse(v);
+                              if (n != null) {
+                                context.read<_ExecuteCubit>().setCalls(n);
+                              }
+                            },
+                          ),
+                        ),
+                        if (state.testType != 'playwright') ...[
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            height: 36,
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: AppRadii.input,
+                                ),
+                              ),
+                              onPressed: state.busy
+                                  ? null
+                                  : () => _pickApis(context),
+                              child: Text(
+                                state.selectedApiIds.isEmpty
+                                    ? 'APIs: all'
+                                    : 'APIs: ${state.selectedApiIds.length}',
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (needsUi) ...[
+                          const SizedBox(width: 8),
+                          _dd(
+                            context: context,
+                            width: 190,
+                            menuMaxWidth: 280,
+                            label: 'UI flow',
+                            value: state.uiProfile,
+                            items: [
+                              const DropdownMenuItem(
+                                value: null,
+                                child: Text('(none)'),
+                              ),
+                              for (final id in state.flowIds)
+                                DropdownMenuItem(
+                                  value: id,
+                                  child: Text(
+                                    id,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: state.busy
+                                ? null
+                                : (v) => context
+                                      .read<_ExecuteCubit>()
+                                      .setUiProfile(v),
+                          ),
+                          const SizedBox(width: 8),
+                          _dd(
+                            context: context,
+                            width: 156,
+                            label: 'UI suite',
+                            value: state.uiSuite,
+                            items: [
+                              const DropdownMenuItem(
+                                value: null,
+                                child: Text('(none)'),
+                              ),
+                              for (final id in state.suiteIds)
+                                DropdownMenuItem(value: id, child: Text(id)),
+                              const DropdownMenuItem(
+                                value: 'smoke',
+                                child: Text('smoke'),
+                              ),
+                              const DropdownMenuItem(
+                                value: 'release_gate',
+                                child: Text('release_gate'),
+                              ),
+                            ],
+                            onChanged: state.busy
+                                ? null
+                                : (v) => context
+                                      .read<_ExecuteCubit>()
+                                      .setUiSuite(v),
+                          ),
+                        ],
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: 36,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: AppRadii.input,
+                              ),
+                            ),
+                            onPressed: state.busy
+                                ? null
+                                : () async {
+                                    // Prefer service from /services/:id or /specs?spec=
+                                    final loc = GoRouterState.of(context).uri;
+                                    String? routeService;
+                                    final path = loc.path;
+                                    final m = RegExp(
+                                      r'^/services/([^/]+)',
+                                    ).firstMatch(path);
+                                    if (m != null) {
+                                      routeService = Uri.decodeComponent(
+                                        m.group(1)!,
+                                      );
+                                    } else {
+                                      final spec = loc.queryParameters['spec'];
+                                      if (spec != null && spec.isNotEmpty) {
+                                        routeService = spec;
+                                      }
+                                    }
+                                    final env = loc.queryParameters['env'];
+                                    final id = await context
+                                        .read<_ExecuteCubit>()
+                                        .run(
+                                          service: routeService,
+                                          environment: env,
+                                        );
+                                    if (id != null &&
+                                        id.isNotEmpty &&
+                                        context.mounted) {
+                                      context.go('/runs/$id');
+                                    }
+                                  },
+                            icon: state.busy
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.play_arrow, size: 18),
+                            label: const Text('Run'),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
                         OutlinedButton.icon(
                           onPressed: state.busy
                               ? null
-                              : () => context.read<_ExecuteCubit>().stopLast(),
-                          icon: const Icon(Icons.stop, size: 16),
-                          label: const Text('Stop'),
+                              : () async {
+                                  final ids = await context
+                                      .read<_ExecuteCubit>()
+                                      .runModernUiSuite();
+                                  if (context.mounted && ids.isNotEmpty) {
+                                    context.go('/runs');
+                                  }
+                                },
+                          icon: const Icon(Icons.playlist_play, size: 18),
+                          label: const Text('Modern UI SPT'),
                         ),
-                      if (state.audienceLocked)
-                        Chip(
-                          label: Text('${state.audience} → 1×1'),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      if (cfg != null)
-                        Text(
-                          '${cfg['service'] ?? ''}/${cfg['environment'] ?? ''}',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      if (state.message != null)
-                        Text(
-                          state.message!,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                    ],
+                        if (state.lastRunId != null) ...[
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            height: 36,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: AppRadii.input,
+                                ),
+                              ),
+                              onPressed: state.busy
+                                  ? null
+                                  : () => context
+                                        .read<_ExecuteCubit>()
+                                        .stopLast(),
+                              icon: const Icon(Icons.stop, size: 16),
+                              label: const Text('Stop'),
+                            ),
+                          ),
+                        ],
+                        if (state.audienceLocked) ...[
+                          const SizedBox(width: 8),
+                          Chip(
+                            label: Text('${state.audience} → 1×1'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ],
+                        if (onClearCache != null) ...[
+                          const SizedBox(width: 4),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: onClearCache,
+                            icon: const Icon(Icons.cleaning_services, size: 16),
+                            label: const Text('Clear cache'),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
+                  if (state.message != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      state.message!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.colors.textSecondary,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ],
               );
             },
@@ -724,24 +1086,33 @@ class _ExecuteBarView extends StatelessWidget {
   }
 
   Widget _dd({
+    required BuildContext context,
     required double width,
     required String label,
     required String? value,
     required List<DropdownMenuItem<String?>> items,
     required ValueChanged<String?>? onChanged,
+    double? menuMaxWidth,
   }) {
     return SizedBox(
       width: width,
-      child: DropdownButtonFormField<String?>(
+      height: 36,
+      child: CustomDropdown<String?>(
         key: ValueKey('$label-$value'),
-        initialValue: value,
+        value: value,
+        hint: label,
+        height: 36,
+        fontSize: DropdownConfig.compact.fontSize,
+        iconSize: DropdownConfig.compact.iconSize,
+        borderRadius: 10,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
         isExpanded: true,
-        decoration: InputDecoration(
-          labelText: label,
-          isDense: true,
-          border: const OutlineInputBorder(),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        ),
+        enabled: onChanged != null,
+        backgroundColor: context.colors.surface,
+        menuBackgroundColor: Theme.of(context).cardColor,
+        borderColor: context.colors.border,
+        textColor: context.colors.textPrimary,
+        menuMaxWidth: menuMaxWidth,
         items: items,
         onChanged: onChanged,
       ),

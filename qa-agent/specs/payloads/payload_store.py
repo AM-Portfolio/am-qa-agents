@@ -596,6 +596,19 @@ def apply_payload_set(config: dict[str, Any], version: int | None = None) -> dic
     payloads["api_overrides"] = list(by_id.values())
     payloads["payload_set_version"] = int(payload_set.get("version") or 0)
     cfg["payloads"] = payloads
+    # This metadata is safe to snapshot with the run. The payload document itself
+    # is deliberately not copied into run history (it may contain sensitive data).
+    cfg["dataset_provenance"] = {
+        "service": service,
+        "payload_set_id": payload_set.get("id"),
+        "payload_set_name": payload_set.get("label") or f"v{payload_set.get('version')}",
+        "payload_set_version": int(payload_set.get("version") or 0),
+        "created_at": payload_set.get("created_at"),
+        "updated_at": payload_set.get("updated_at"),
+        "resolution": "explicit" if version is not None else "active",
+        "api_count": len(payload_set.get("apis") or {}),
+        "api_ids": sorted(str(api_id) for api_id in (payload_set.get("apis") or {})),
+    }
     return cfg
 
 

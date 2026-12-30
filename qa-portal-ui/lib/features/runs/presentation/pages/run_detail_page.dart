@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:am_design_system/am_design_system.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/api/friendly_api_error.dart';
 import '../../../../core/config/portal_config.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/router/app_router.dart';
@@ -122,47 +124,66 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
 
   final RunsRepository _repo;
   final String runId;
+  Timer? _pollTimer;
+
+  @override
+  Future<void> close() {
+    _pollTimer?.cancel();
+    return super.close();
+  }
 
   Future<Map<String, dynamic>> loadObsLogs() => _repo.obsLogs(runId);
 
-  Future<void> load() async {
-    emit(state.copyWith(loading: true, error: null));
+  Future<void> load({bool silent = false}) async {
+    _pollTimer?.cancel();
+    if (!silent) {
+      emit(state.copyWith(loading: true, error: null));
+    }
     try {
       final run = await _repo.getRun(runId);
-      List<Map<String, dynamic>> arts = const [];
-      List<Map<String, dynamic>> apis = const [];
-      List<Map<String, dynamic>> traces = const [];
-      Map<String, dynamic>? baseline;
-      try {
-        arts = await _repo.artifacts(runId);
-      } catch (_) {}
-      try {
-        apis = await _repo.runApis(runId, failedOnly: state.failedOnly);
-      } catch (_) {}
-      try {
-        traces = await _repo.traces(runId, failedOnly: state.failedOnly);
-      } catch (_) {}
-      try {
-        baseline = await _repo.baseline(runId);
-      } catch (_) {}
+      if (isClosed) return;
       emit(
         state.copyWith(
           loading: false,
           run: run,
-          artifacts: arts,
-          apis: apis,
-          traces: traces,
-          baseline: baseline,
+          error: null,
         ),
       );
+      unawaited(Future.wait([
+        () async {
+          try {
+            final apis = await _repo.runApis(runId, failedOnly: state.failedOnly);
+            if (!isClosed) emit(state.copyWith(apis: apis));
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            final traces = await _repo.traces(runId, failedOnly: state.failedOnly);
+            if (!isClosed) emit(state.copyWith(traces: traces));
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            final baseline = await _repo.baseline(runId);
+            if (!isClosed) emit(state.copyWith(baseline: baseline));
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            final arts = await _repo.artifacts(runId);
+            if (!isClosed) emit(state.copyWith(artifacts: arts));
+          } catch (_) {}
+        }(),
+      ]));
       final status = '${run['status'] ?? ''}';
       if (status == 'running' || status == 'pending') {
-        Future<void>.delayed(const Duration(seconds: 2), () {
-          if (!isClosed) load();
+        _pollTimer = Timer(const Duration(seconds: 2), () {
+          if (!isClosed) load(silent: true);
         });
       }
     } catch (e) {
-      emit(state.copyWith(loading: false, error: e.toString()));
+      if (isClosed) return;
+      emit(state.copyWith(loading: false, error: friendlyApiError(e)));
     }
   }
 
@@ -194,16 +215,18 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
         ),
       );
     } catch (e) {
-      emit(state.copyWith(error: e.toString()));
+      emit(state.copyWith(error: friendlyApiError(e)));
     }
   }
 
   Future<void> stop() async {
+    emit(state.copyWith(actionBusy: true, error: null));
     try {
       await _repo.stopRun(runId);
-      await load();
+      emit(state.copyWith(actionBusy: false));
+      await load(silent: true);
     } catch (e) {
-      emit(state.copyWith(error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
     }
   }
 
@@ -230,7 +253,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return _runIdFrom(out);
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -255,7 +278,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return _runIdFrom(out);
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -267,7 +290,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return out;
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -279,7 +302,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return out;
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -291,7 +314,7 @@ class _RunDetailCubit extends Cubit<_RunDetailState> {
       emit(state.copyWith(actionBusy: false));
       return out;
     } catch (e) {
-      emit(state.copyWith(actionBusy: false, error: e.toString()));
+      emit(state.copyWith(actionBusy: false, error: friendlyApiError(e)));
       return null;
     }
   }
@@ -454,22 +477,25 @@ class _RunDetailView extends StatelessWidget {
           final provGhUrl = _prov(run, provParams, 'github_run_url');
           final provWf = _prov(run, provParams, 'github_workflow');
 
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+          return DefaultTabController(
+            length: 4,
+            child: NestedScrollView(
+              headerSliverBuilder: (context, innerBoxIsScrolled) => [
+                SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                   Row(
                     children: [
                       IconButton(
                         onPressed: () => context.go(AppRoutes.runs),
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.arrow_back),
                       ),
                       Expanded(
                         child: Text(
                           'Run ${runId.length > 8 ? runId.substring(0, 8) : runId}',
-                          style: Theme.of(context).textTheme.headlineSmall,
+                          style: Theme.of(context).textTheme.titleLarge,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -493,79 +519,104 @@ class _RunDetailView extends StatelessWidget {
                         const Padding(
                           padding: EdgeInsets.only(left: 4, right: 8),
                           child: SizedBox(
-                            width: 20,
-                            height: 20,
+                            width: 18,
+                            height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                         ),
                     ],
                   ),
                   Padding(
-                    padding: const EdgeInsets.only(left: 48),
+                    padding: const EdgeInsets.only(left: 40),
                     child: SelectableText(
                       runId,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             fontFamily: 'monospace',
+                            fontSize: 11,
                           ),
                       maxLines: 1,
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: 6,
+                    runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (grafana.isNotEmpty)
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
                           onPressed: state.actionBusy
                               ? null
                               : () => launchUrl(Uri.parse(grafana)),
-                          icon: const Icon(Icons.insights, size: 18),
+                          icon: const Icon(Icons.insights, size: 16),
                           label: const Text('Grafana'),
                         ),
                       if (isLive)
                         FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor:
+                                context.statusError.withValues(alpha: 0.14),
+                            foregroundColor: context.statusError,
+                          ),
                           onPressed: state.actionBusy ? null : () => cubit.stop(),
-                          icon: const Icon(Icons.stop),
+                          icon: const Icon(Icons.stop, size: 16),
                           label: const Text('Stop'),
                         )
                       else ...[
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
                           onPressed: state.actionBusy
                               ? null
                               : () => _startRunAndGo(context, cubit.rerun),
-                          icon: const Icon(Icons.replay, size: 18),
+                          icon: const Icon(Icons.replay, size: 16),
                           label: const Text('Re-run'),
                         ),
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
                           onPressed: state.actionBusy
                               ? null
                               : () => _startRunAndGo(context, cubit.debugRun),
-                          icon: const Icon(Icons.bug_report, size: 18),
+                          icon: const Icon(Icons.bug_report, size: 16),
                           label: const Text('Debug 1-call'),
                         ),
                       ],
                       OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
                         onPressed:
                             state.actionBusy ? null : () => _saveAsConfigDialog(context),
-                        icon: const Icon(Icons.save_as, size: 18),
+                        icon: const Icon(Icons.save_as, size: 16),
                         label: const Text('Save as config'),
                       ),
                       OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
                         onPressed:
                             state.actionBusy ? null : () => _exportJsonDialog(context),
-                        icon: const Icon(Icons.code, size: 18),
+                        icon: const Icon(Icons.code, size: 16),
                         label: const Text('Export JSON'),
                       ),
                       OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
                         onPressed: state.actionBusy ? null : () => cubit.load(),
-                        icon: const Icon(Icons.refresh, size: 18),
+                        icon: const Icon(Icons.refresh, size: 16),
                         label: const Text('Refresh'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   ObservabilityAttach(
                     traceId: run['trace_id']?.toString(),
                     correlationId: run['correlation_id']?.toString(),
@@ -577,141 +628,248 @@ class _RunDetailView extends StatelessWidget {
                     loadLogs: () =>
                         context.read<_RunDetailCubit>().loadObsLogs(),
                   ),
-                ],
-              ),
-              if (state.error != null && state.run.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  state.error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Chip(
-                    label: Text(status.isEmpty ? 'unknown' : status),
-                    backgroundColor: AppColors.primary.withValues(alpha: 0.12),
-                  ),
-                  Text(
-                    '${run['test_type'] ?? ''} · '
-                    '${run['config_name'] ?? run['config_id'] ?? ''} · '
-                    '${run['service'] ?? ''}/${run['environment'] ?? ''}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (run['passed'] == true)
-                    const Chip(label: Text('passed'), avatar: Icon(Icons.check, size: 16)),
-                  if (run['passed'] == false && status != 'running')
-                    Chip(
-                      label: const Text('failed'),
-                      avatar: Icon(Icons.close, size: 16, color: Theme.of(context).colorScheme.error),
-                    ),
-                  if (run['api_count'] != null ||
-                      run['api_pass_count'] != null ||
-                      run['api_fail_count'] != null)
-                    Chip(
-                      label: Text(
-                        '${_isPlaywrightRun(run) ? 'Steps' : 'APIs'} ${run['api_count'] ?? '—'} · '
-                        '${run['api_pass_count'] ?? '—'}✓ / ${run['api_fail_count'] ?? '—'}✗',
-                      ),
-                    ),
-                  if (provBranch.isNotEmpty) Chip(label: Text('branch $provBranch')),
-                  if (provWho.isNotEmpty) Chip(label: Text('by $provWho')),
-                  if (provTrig.isNotEmpty) Chip(label: Text(provTrig)),
-                  if (provSrc.isNotEmpty) Chip(label: Text(provSrc)),
-                  if (provWf.isNotEmpty) Chip(label: Text(provWf)),
-                  if (provGhUrl.isNotEmpty)
-                    ActionChip(
-                      avatar: const Icon(Icons.open_in_new, size: 16),
-                      label: const Text('GitHub run'),
-                      onPressed: () => launchUrl(Uri.parse(provGhUrl)),
-                    ),
-                ],
-              ),
-              if (liveMap != null) ...[
-                const SizedBox(height: 8),
-                LinearProgressIndicator(
-                  value: liveMap['pct'] is num
-                      ? (liveMap['pct'] as num).toDouble().clamp(0, 100) / 100
-                      : null,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${liveMap['phase'] ?? ''} — ${liveMap['message'] ?? ''}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-              if (metrics != null && metrics.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 12,
-                  children: [
-                    for (final e in metrics.entries.take(8))
-                      Chip(
-                        label: Text('${e.key}: ${e.value}'),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 12),
-              Expanded(
-                child: DefaultTabController(
-                  length: 4,
-                  child: Column(
-                    children: [
-                      TabBar(
-                        isScrollable: true,
-                        tabs: [
-                          const Tab(text: 'Overview'),
-                          const Tab(text: 'Inspector'),
-                          const Tab(text: 'Artifacts'),
-                          Tab(text: _isPlaywrightRun(run) ? 'Steps' : 'APIs'),
+                  if (state.error != null && state.run.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    GlassCard(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.wifi_off_rounded,
+                            size: 16,
+                            color: context.statusWarning,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              state.error!,
+                              style:
+                                  Theme.of(context).textTheme.bodySmall?.copyWith(
+                                        color: context.colors.textSecondary,
+                                      ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: () => cubit.load(),
+                            icon: const Icon(Icons.refresh, size: 16),
+                            label: const Text('Retry'),
+                          ),
                         ],
                       ),
-                      Expanded(
-                        child: TabBarView(
-                          children: [
-                            _OverviewTab(
-                              run: run,
-                              results: results,
-                              baseline: state.baseline,
-                              apis: state.apis,
-                              absUrl: (u) => _absUrl(cfg, u),
-                            ),
-                            _InspectorTab(
-                              traces: state.traces.isEmpty ? state.apis : state.traces,
-                              selected: state.selectedTrace,
-                              selectedApiId: state.selectedTraceApiId,
-                              failedOnly: state.failedOnly,
-                              onFailedOnly: cubit.setFailedOnly,
-                              onOpen: cubit.openTrace,
-                              onSavePayload: (apiId) => _savePayloadDialog(context, apiId),
-                              absUrl: (u) => _absUrl(cfg, u),
-                            ),
-                            _ArtifactsTab(
-                              artifacts: state.artifacts,
-                              absUrl: (u) => _absUrl(cfg, u),
-                            ),
-                            _ApisTab(apis: state.apis.isNotEmpty
-                                ? state.apis
-                                : _resultRows(run: run, results: results)),
-                          ],
-                        ),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(status.isEmpty ? 'unknown' : status),
+                        backgroundColor:
+                            context.colors.actionPrimaryBg.withValues(alpha: 0.12),
                       ),
+                      Text(
+                        '${run['test_type'] ?? ''} · '
+                        '${run['config_name'] ?? run['config_id'] ?? ''} · '
+                        '${run['service'] ?? ''}/${run['environment'] ?? ''}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (run['passed'] == true)
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: const Text('passed'),
+                          avatar: Icon(
+                            Icons.check,
+                            size: 16,
+                            color: context.statusSuccess,
+                          ),
+                        ),
+                      if (run['passed'] == false &&
+                          status != 'running' &&
+                          status != 'pending')
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: const Text('failed'),
+                          avatar: Icon(
+                            Icons.close,
+                            size: 16,
+                            color: context.statusError,
+                          ),
+                        ),
+                      if (run['api_count'] != null ||
+                          run['api_pass_count'] != null ||
+                          run['api_fail_count'] != null)
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            '${_isPlaywrightRun(run) ? 'Steps' : 'APIs'} ${run['api_count'] ?? '—'} · '
+                            '${run['api_pass_count'] ?? '—'}✓ / ${run['api_fail_count'] ?? '—'}✗',
+                          ),
+                        ),
+                      if (provBranch.isNotEmpty)
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text('branch $provBranch'),
+                        ),
+                      if (provWho.isNotEmpty)
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text('by $provWho'),
+                        ),
+                      if (provTrig.isNotEmpty)
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(provTrig),
+                        ),
+                      if (provSrc.isNotEmpty)
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(provSrc),
+                        ),
+                      if (provWf.isNotEmpty)
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(provWf),
+                        ),
+                      if (provGhUrl.isNotEmpty)
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(Icons.open_in_new, size: 16),
+                          label: const Text('GitHub run'),
+                          onPressed: () => launchUrl(Uri.parse(provGhUrl)),
+                        ),
+                    ],
+                  ),
+                  if (isLive) ...[
+                    const SizedBox(height: 6),
+                    _LivePipelineCard(
+                      status: status,
+                      liveMap: liveMap,
+                      apiCount: run['api_count'],
+                      passCount: run['api_pass_count'],
+                      failCount: run['api_fail_count'],
+                    ),
+                  ] else if (liveMap != null) ...[
+                    const SizedBox(height: 6),
+                    LinearProgressIndicator(
+                      value: liveMap['pct'] is num
+                          ? (liveMap['pct'] as num).toDouble().clamp(0, 100) / 100
+                          : null,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${liveMap['phase'] ?? ''} — ${liveMap['message'] ?? ''}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                  if (metrics != null && metrics.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final e in metrics.entries.take(8))
+                          Chip(
+                            label: Text('${e.key}: ${e.value}'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 6),
                     ],
                   ),
                 ),
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: _TabBarHeaderDelegate(
+                    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+                    tabBar: TabBar(
+                      isScrollable: true,
+                      tabs: [
+                        const Tab(text: 'Overview'),
+                        const Tab(text: 'Inspector'),
+                        const Tab(text: 'Artifacts'),
+                        Tab(text: _isPlaywrightRun(run) ? 'Steps' : 'APIs'),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              body: TabBarView(
+                children: [
+                  _OverviewTab(
+                    run: run,
+                    results: results,
+                    baseline: state.baseline,
+                    apis: state.apis,
+                    absUrl: (u) => _absUrl(cfg, u),
+                  ),
+                  _InspectorTab(
+                    traces: state.traces.isEmpty ? state.apis : state.traces,
+                    selected: state.selectedTrace,
+                    selectedApiId: state.selectedTraceApiId,
+                    failedOnly: state.failedOnly,
+                    onFailedOnly: cubit.setFailedOnly,
+                    onOpen: cubit.openTrace,
+                    onSavePayload: (apiId) => _savePayloadDialog(context, apiId),
+                    absUrl: (u) => _absUrl(cfg, u),
+                  ),
+                  _ArtifactsTab(
+                    artifacts: state.artifacts,
+                    absUrl: (u) => _absUrl(cfg, u),
+                  ),
+                  _ApisTab(apis: state.apis.isNotEmpty
+                      ? state.apis
+                      : _resultRows(run: run, results: results)),
+                ],
               ),
-            ],
+            ),
           );
         },
       ),
     );
+  }
+}
+
+class _TabBarHeaderDelegate extends SliverPersistentHeaderDelegate {
+  const _TabBarHeaderDelegate({
+    required this.tabBar,
+    required this.backgroundColor,
+  });
+
+  final TabBar tabBar;
+  final Color backgroundColor;
+
+  @override
+  double get minExtent => tabBar.preferredSize.height;
+
+  @override
+  double get maxExtent => tabBar.preferredSize.height;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return ColoredBox(
+      color: backgroundColor,
+      child: tabBar,
+    );
+  }
+
+  @override
+  bool shouldRebuild(_TabBarHeaderDelegate oldDelegate) {
+    return tabBar != oldDelegate.tabBar ||
+        backgroundColor != oldDelegate.backgroundColor;
   }
 }
 
@@ -856,7 +1014,7 @@ class _OverviewTab extends StatelessWidget {
     final err = '${run['error'] ?? ''}'.trim();
 
     return ListView(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
       children: [
         if (err.isNotEmpty) ...[
           GlassCard(
@@ -2442,6 +2600,226 @@ class _ApisTab extends StatelessWidget {
                 ),
               ),
             ),
+    );
+  }
+}
+
+class _LivePipelineCard extends StatelessWidget {
+  const _LivePipelineCard({
+    required this.status,
+    this.liveMap,
+    this.apiCount,
+    this.passCount,
+    this.failCount,
+  });
+
+  final String status;
+  final Map<String, dynamic>? liveMap;
+  final Object? apiCount;
+  final Object? passCount;
+  final Object? failCount;
+
+  static const _stages = ['Queued', 'Running APIs', 'Collecting Traces', 'Done'];
+
+  int _activeStageIndex() {
+    if (status == 'pending') return 0;
+    final phase = '${liveMap?['phase'] ?? ''}'.toLowerCase();
+    if (phase.contains('trace') ||
+        phase.contains('collect') ||
+        phase.contains('artifact') ||
+        phase.contains('report')) {
+      return 2;
+    }
+    if (phase.contains('done') || phase.contains('complete')) return 3;
+    return 1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeIdx = _activeStageIndex();
+    final pctRaw = liveMap?['pct'];
+    final pct = pctRaw is num ? pctRaw.toDouble().clamp(0, 100) / 100 : null;
+    final phase = '${liveMap?['phase'] ?? ''}'.trim();
+    final msg = '${liveMap?['message'] ?? ''}'.trim();
+    final primary = context.colors.actionPrimaryBg;
+    final success = context.statusSuccess;
+    final error = context.statusError;
+
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: primary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                status == 'pending' ? 'Queued…' : 'Live Run in Progress',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: primary,
+                    ),
+              ),
+              const Spacer(),
+              if (apiCount != null || passCount != null || failCount != null)
+                Text.rich(
+                  TextSpan(
+                    style: Theme.of(context).textTheme.bodySmall,
+                    children: [
+                      TextSpan(
+                        text: '${passCount ?? 0} pass',
+                        style: TextStyle(
+                          color: success,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const TextSpan(text: ' · '),
+                      TextSpan(
+                        text: '${failCount ?? 0} fail',
+                        style: TextStyle(
+                          color: (failCount is num && (failCount as num) > 0)
+                              ? error
+                              : context.colors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (apiCount != null) TextSpan(text: ' / $apiCount'),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (var i = 0; i < _stages.length; i++) ...[
+                Expanded(
+                  child: _StagePill(
+                    label: _stages[i],
+                    done: i < activeIdx,
+                    active: i == activeIdx,
+                  ),
+                ),
+                if (i < _stages.length - 1)
+                  Container(
+                    width: 14,
+                    height: 2,
+                    color: i < activeIdx
+                        ? success.withValues(alpha: 0.7)
+                        : context.colors.border,
+                  ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadii.pill),
+            child: LinearProgressIndicator(
+              value: pct,
+              minHeight: 6,
+              backgroundColor: primary.withValues(alpha: 0.12),
+              color: primary,
+            ),
+          ),
+          if (phase.isNotEmpty || msg.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              [if (phase.isNotEmpty) phase, if (msg.isNotEmpty) msg].join(' — '),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.colors.textSecondary,
+                  ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StagePill extends StatelessWidget {
+  const _StagePill({
+    required this.label,
+    required this.done,
+    required this.active,
+  });
+
+  final String label;
+  final bool done;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = context.colors.actionPrimaryBg;
+    final success = context.statusSuccess;
+    final bg = done
+        ? success.withValues(alpha: 0.12)
+        : active
+            ? primary.withValues(alpha: 0.16)
+            : context.colors.surface;
+    final fg = done
+        ? success
+        : active
+            ? primary
+            : context.colors.textSecondary;
+    final border = done
+        ? success.withValues(alpha: 0.4)
+        : active
+            ? primary.withValues(alpha: 0.65)
+            : context.colors.border;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: AppRadii.input,
+        border: Border.all(color: border),
+        boxShadow: active
+            ? [
+                BoxShadow(
+                  color: primary.withValues(alpha: 0.22),
+                  blurRadius: 8,
+                  spreadRadius: 0,
+                ),
+              ]
+            : null,
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            done
+                ? Icons.check_circle_rounded
+                : active
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_unchecked_rounded,
+            size: 13,
+            color: fg,
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: fg,
+                    fontWeight: active || done ? FontWeight.w700 : FontWeight.w500,
+                  ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

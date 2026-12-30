@@ -1,6 +1,9 @@
+import 'package:am_design_system/am_design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import '../../../../core/api/friendly_api_error.dart';
 
 /// Trace id + Grafana Explore / platform logs attach block.
 class ObservabilityAttach extends StatefulWidget {
@@ -63,7 +66,7 @@ class _ObservabilityAttachState extends State<ObservabilityAttach> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _logsError = e.toString();
+        _logsError = friendlyApiError(e);
         _loadingLogs = false;
       });
     }
@@ -165,21 +168,18 @@ class _ObservabilityAttachState extends State<ObservabilityAttach> {
       lines.add(_LogsPane(logs: _logs, error: _logsError));
     }
 
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: EdgeInsets.all(widget.compact ? 8 : 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Observability',
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
-            const SizedBox(height: 6),
-            ...lines,
-          ],
-        ),
+    return GlassCard(
+      padding: EdgeInsets.all(widget.compact ? 8 : 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Observability',
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 6),
+          ...lines,
+        ],
       ),
     );
   }

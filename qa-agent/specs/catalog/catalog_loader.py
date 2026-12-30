@@ -457,7 +457,7 @@ def _health_api() -> dict[str, Any]:
 _token_cache: dict[str, dict[str, Any]] = {}
 _TOKEN_TTL_SEC = 240.0
 _openapi_doc_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-_OPENAPI_DOC_TTL_SEC = 90.0
+_OPENAPI_DOC_TTL_SEC = 600.0  # docs change rarely; refresh=True / clear-cache bypass
 
 
 def clear_platform_caches() -> dict[str, int]:
@@ -518,6 +518,8 @@ def platform_bearer_token(environment: str | None = None) -> str | None:
         return auth.split(" ", 1)[1].strip()
     return None
 
+
+_BROWSER_ONLY = {"origin", "referer", "cookie"}
 
 _HOP_BY_HOP = {
     "connection",
@@ -599,6 +601,22 @@ def _decode_proxied_body(raw: bytes, content_encoding: str | None = None) -> byt
     return data
 
 
+def _strip_dup_prefix(base: str, rel: str) -> str:
+    """Drop a leading path prefix that ``rel`` repeats from ``base``.
+
+    Many services publish OpenAPI paths that already include the ingress prefix
+    (``/subscriptions/plans``) while the registered target also ends with it
+    (``https://host/subscriptions``); naive joining gives
+    ``/subscriptions/subscriptions/plans``.
+    """
+    from urllib.parse import urlparse
+
+    bp = urlparse(base).path.rstrip("/")
+    if bp and (rel == bp or rel.startswith(bp + "/")):
+        return rel[len(bp) :]
+    return rel
+
+
 async def proxy_try_request(
     service: str,
     environment: str,
@@ -626,7 +644,10 @@ async def proxy_try_request(
     fwd: dict[str, str] = {}
     for k, v in (headers or {}).items():
         lk = str(k).lower()
-        if lk in _HOP_BY_HOP or lk.startswith("x-forwarded"):
+        # Browser-only headers: forwarding Origin makes Spring services answer
+        # "403 Invalid CORS request" for a server-to-server call.
+        if (lk in _HOP_BY_HOP or lk in _BROWSER_ONLY or lk.startswith("x-forwarded")
+                or lk.startswith(("sec-fetch-", "sec-ch-"))):
             continue
         fwd[k] = v
     # Prefer plain responses so Overview/Swagger can display JSON
@@ -649,7 +670,7 @@ async def proxy_try_request(
 
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         for base in bases:
-            url = f"{base.rstrip('/')}{rel}{q}"
+            url = f"{base.rstrip('/')}{_strip_dup_prefix(base, rel)}{q}"
             last_url = url
             try:
                 resp = await client.request(method.upper(), url, headers=fwd, content=body)
@@ -965,10 +986,37 @@ def _apis_from_openapi_registration(
         baked["openapi_version"] = None
         baked["runtime"] = runtime
         return baked
+    # Another environment's synced spec describes the same service contract; use it
+    # rather than collapsing to a single health probe.
+    try:
+        from specs.catalog.openapi_sync import load_synced_openapi
+
+        for other_env in ("dev", "preprod", "prod"):
+            if other_env == (environment or "").lower():
+                continue
+            other = load_synced_openapi(service, other_env)
+            if other and isinstance(other.get("document"), dict):
+                apis = openapi_to_apis(other["document"], include_mutating=True)
+                if apis:
+                    return {
+                        "base_url": "{{target_url}}",
+                        "apis": apis,
+                        "source": f"synced-{other_env}-fallback",
+                        "degraded": True,
+                        "openapi_url": other.get("openapi_url") or last_url,
+                        "openapi_error": str(last_err),
+                        "openapi_version": other.get("version"),
+                        "runtime": runtime,
+                        "count": len(apis),
+                    }
+    except Exception as other_exc:  # noqa: BLE001
+        logger.info("cross-env OpenAPI fallback skipped for %s: %s", service, other_exc)
     return {
         "base_url": "{{target_url}}",
         "apis": [_health_api()],
         "source": "health-fallback",
+        # Health-only is NOT a real API surface; callers must not treat it as one.
+        "degraded": True,
         "openapi_url": last_url,
         "openapi_error": str(last_err),
         "openapi_version": None,
@@ -1447,13 +1495,32 @@ def list_service_api_ids(service: str, environment: str | None = None) -> list[s
     ]
 
 
-def _substitute(value: str, ctx: dict[str, str], env_ctx: dict[str, str] | None = None) -> str:
+def _substitute(value: str, ctx: dict[str, Any], env_ctx: dict[str, Any] | None = None) -> str:
     out = value
     for key, val in (env_ctx or {}).items():
-        out = out.replace(f"{{{{env.{key}}}}}", val)
+        out = out.replace(f"{{{{env.{key}}}}}", str(val))
     for key, val in ctx.items():
-        out = out.replace(f"{{{{{key}}}}}", val)
+        out = out.replace(f"{{{{{key}}}}}", str(val))
     return out
+
+
+def _substitute_value(value: Any, ctx: dict[str, Any], env_ctx: dict[str, Any] | None = None) -> Any:
+    """Resolve placeholders recursively without converting JSON values to Python text."""
+    if isinstance(value, dict):
+        return {str(k): _substitute_value(v, ctx, env_ctx) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_substitute_value(v, ctx, env_ctx) for v in value]
+    if not isinstance(value, str):
+        return value
+    # Preserve the original type when a value consists of exactly one placeholder.
+    import re
+    match = re.fullmatch(r"\{\{(?:env\.)?([^{}]+)}}", value)
+    if match:
+        key = match.group(1)
+        source = env_ctx or {} if value.startswith("{{env.") else ctx
+        if key in source:
+            return source[key]
+    return _substitute(value, ctx, env_ctx)
 
 
 def build_env_ctx(config: dict[str, Any]) -> dict[str, str]:
@@ -1471,7 +1538,23 @@ def build_env_ctx(config: dict[str, Any]) -> dict[str, str]:
 def resolve_api(api: dict[str, Any], ctx: dict[str, str], env_ctx: dict[str, str]) -> dict[str, Any]:
     resolved = dict(api)
     resolved["name"] = _substitute(str(api.get("name", api.get("id", ""))), ctx, env_ctx)
-    resolved["path"] = _substitute(str(api.get("path", "/")), ctx, env_ctx)
+    path = _norm_api_path(_substitute(str(api.get("path", "/")), ctx, env_ctx))
+    # Some service OpenAPI documents publish a server URL with the ingress
+    # prefix and repeat that same prefix on every operation path. The runner
+    # joins BASE_URL + path, so remove only the duplicated leading prefix.
+    from urllib.parse import urlparse
+
+    base_path = urlparse(str(ctx.get("target_url") or "")).path.rstrip("/")
+    if base_path and (path == base_path or path.startswith(base_path + "/")):
+        path = path[len(base_path) :] or "/"
+        path = _norm_api_path(path)
+    resolved["path"] = path
+    path_params = _substitute_value(api.get("path_params") or {}, ctx, env_ctx)
+    resolved["path_params"] = path_params
+    resolved_path = resolved["path"]
+    for key, val in (path_params.items() if isinstance(path_params, dict) else []):
+        resolved_path = resolved_path.replace("{" + str(key) + "}", str(val))
+    resolved["resolved_path"] = resolved_path
     headers = {}
     for k, v in (api.get("headers") or {}).items():
         val = _substitute(str(v), ctx, env_ctx)
@@ -1482,17 +1565,20 @@ def resolve_api(api: dict[str, Any], ctx: dict[str, str], env_ctx: dict[str, str
     if token and not any(str(k).lower() == "authorization" for k in headers):
         headers["Authorization"] = token
     resolved["headers"] = headers
-    query: dict[str, str] = {}
+    query: dict[str, Any] = {}
     for k, v in (api.get("query") or {}).items():
-        val = _substitute(str(v), ctx, env_ctx)
-        if val:
+        val = _substitute_value(v, ctx, env_ctx)
+        if val is not None and val != "":
             query[str(k)] = val
     resolved["query"] = query
     if api.get("body") is not None:
-        resolved["body"] = _substitute(str(api["body"]), ctx, env_ctx)
+        resolved["body"] = _substitute_value(api["body"], ctx, env_ctx)
     else:
         resolved["body"] = None
     resolved["method"] = str(api.get("method", "GET")).upper()
+    if resolved["body"] is not None and resolved["method"] not in ("GET", "HEAD"):
+        if not any(str(k).lower() == "content-type" for k in headers):
+            headers["Content-Type"] = "application/json"
     resolved["checks"] = list(api.get("checks") or ["status_2xx"])
     return resolved
 
@@ -1624,8 +1710,28 @@ def apis_for_config(
                 found.add(aid)
             if oid and oid in want:
                 found.add(oid)
+        # The same operation can be selected twice (dotted id + operationId, or two
+        # catalog rows for one method+path). Run each operation once.
+        deduped: list[dict[str, Any]] = []
+        seen_ops: set[str] = set()
+        duplicate_ids: list[str] = []
+        for a in matched:
+            key = _api_method_path_key(a.get("method"), a.get("path"))
+            if key in seen_ops:
+                duplicate_ids.append(str(a.get("id") or ""))
+                continue
+            seen_ops.add(key)
+            deduped.append(a)
+        matched = deduped
         apis = matched
         missing = sorted(want - found)
+        # Surface what was asked vs executed so a silent drop is visible per run.
+        config["_selection_report"] = {
+            "requested": len(want),
+            "executed": len(matched),
+            "unmatched_api_ids": missing,
+            "duplicate_operations_skipped": duplicate_ids,
+        }
         if missing and not matched:
             raise ValueError(f"Unknown api_id(s) for service {service}: {', '.join(missing)}")
         if missing and matched:

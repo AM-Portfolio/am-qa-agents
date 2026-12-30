@@ -10,6 +10,7 @@ from typing import Any
 from specs import env_urls
 from specs.flows.catalog import get_flow
 from specs.flows.graph import MANUAL_TRIGGER_ID
+from specs.flows.node_kinds import is_ui_kind, runtime_kind, ui_groups
 from specs.flows import executions as ex_store
 from specs.security.credential_store import resolve_credential
 
@@ -142,22 +143,33 @@ def _identity_login(
     import httpx
 
     url = f"{str(identity_base).rstrip('/')}/auth/login"
-    try:
-        with httpx.Client(timeout=45.0) as client:
-            resp = client.post(
-                url,
-                json={"username": user, "password": password},
-                headers={
-                    "Accept": "application/json",
-                    "User-Agent": "am-qa-flows/1.0",
-                },
+    # Identity (Keycloak behind Cloudflare) intermittently answers 401/5xx
+    # "unknown_error" on a cold or concurrent login. Retry briefly instead of
+    # letting the first authenticated node go out without a Bearer token.
+    body: Any = None
+    for attempt in range(3):
+        try:
+            with httpx.Client(timeout=45.0) as client:
+                resp = client.post(
+                    url,
+                    json={"username": user, "password": password},
+                    headers={
+                        "Accept": "application/json",
+                        "User-Agent": "am-qa-flows/1.0",
+                    },
+                )
+            if resp.is_success:
+                body = resp.json() if resp.content else {}
+                break
+            logger.warning(
+                "flow auto-login failed %s (attempt %s): %s",
+                resp.status_code, attempt + 1, resp.text[:200],
             )
-        if not resp.is_success:
-            logger.warning("flow auto-login failed %s: %s", resp.status_code, resp.text[:200])
-            return None
-        body = resp.json() if resp.content else {}
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("flow auto-login error: %s", exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("flow auto-login error (attempt %s): %s", attempt + 1, exc)
+        if attempt < 2:
+            time.sleep(2.0 * (attempt + 1))
+    if body is None:
         return None
     if not isinstance(body, dict):
         return None
@@ -349,6 +361,56 @@ def _fill_path_template(path: str, args: dict[str, Any]) -> tuple[str, dict[str,
     return out, leftover
 
 
+def _unresolved_template_paths(value: Any, _path: str = "$") -> list[str]:
+    """JSON-paths of string leaves that still contain an unresolved ``{{var}}``."""
+    out: list[str] = []
+    if isinstance(value, str):
+        if "{{" in value and "}}" in value:
+            out.append(_path)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            out.extend(_unresolved_template_paths(v, f"{_path}.{k}"))
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            out.extend(_unresolved_template_paths(v, f"{_path}[{i}]"))
+    return out
+
+
+def looks_like_html(content_type: str | None, text: str | None) -> bool:
+    """True when a 2xx reply is really a SPA/ingress HTML page, not an API answer.
+
+    Unrouted ingress paths often fall through to the Flutter shell, which returns
+    ``200 text/html``. Treating that as a pass hid broken routes (e.g. ``/oms/*``).
+    """
+    ct = (content_type or "").lower()
+    if "text/html" in ct or "application/xhtml" in ct:
+        return True
+    head = (text or "")[:256].lstrip().lower()
+    return head.startswith("<!doctype html") or head.startswith("<html")
+
+
+def _split_path_query(path: str, variables: dict[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    """Split ``/x?a={{v}}&b=1`` into a path and rendered query params.
+
+    A query embedded in a node path used to be dropped or sent literally, so
+    ``?walletId={wallet_id}`` never reached the service.
+    """
+    from urllib.parse import parse_qsl
+
+    if "?" not in path:
+        return path, {}
+    base_path, _, qs = path.partition("?")
+    out: dict[str, Any] = {}
+    for k, v in parse_qsl(qs, keep_blank_values=True):
+        rendered = _interpolate(v, variables or {})
+        if variables:
+            for vk, vv in variables.items():
+                if vv is not None:
+                    rendered = str(rendered).replace("{" + str(vk) + "}", str(vv))
+        out[k] = rendered
+    return base_path, out
+
+
 def _raw_http_call(
     *,
     base: str,
@@ -356,14 +418,46 @@ def _raw_http_call(
     path: str,
     headers: dict[str, str],
     args: dict[str, Any],
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """HTTP call that applies path params + JSON/query from payload args."""
     import httpx
 
     p = str(path or "")
+    p, path_query = _split_path_query(p, variables)
+    if path_query:
+        # Explicit node bindings/payload values win over literal path query.
+        args = {**path_query, **args}
     if not p.startswith("/"):
         p = "/" + p
-    filled, leftover = _fill_path_template(p, args)
+    # Single-brace ``{var}`` path tokens may also come from flow variables.
+    merged_for_path = dict(args)
+    for vk, vv in (variables or {}).items():
+        if vv is not None and vv != "<redacted>":
+            merged_for_path.setdefault(str(vk), vv)
+    filled, leftover = _fill_path_template(p, merged_for_path)
+    leftover = {k: v for k, v in leftover.items() if k in args}
+    import re as _re
+
+    unresolved = _re.findall(r"\{[^{}/]+\}|%7B[^/]+%7D", filled)
+    if unresolved:
+        # Never send a literal ``{param}`` to a service (it yields confusing
+        # 404/422/500s that look like service bugs). Fail the node explicitly.
+        return {
+            "ok": False,
+            "status": 0,
+            "url": f"{base.rstrip('/')}{filled}",
+            "body": {},
+            "error": {
+                "error": "unresolved_path_placeholder",
+                "placeholders": unresolved,
+                "detail": "path parameter has no value (bind_path / variable / dataset)",
+            },
+            "html_response": False,
+            "path": filled,
+            "request_body": None,
+            "request_params": None,
+        }
     # Prefer explicit body key; else treat leftover as JSON body for write methods.
     json_body: Any = None
     params: dict[str, Any] | None = None
@@ -377,6 +471,25 @@ def _raw_http_call(
             json_body = leftover
         elif leftover and isinstance(json_body, dict):
             json_body = {**leftover, **json_body}
+    nested = _unresolved_template_paths(json_body)
+    if nested:
+        # Nested body values like {"symbols": ["{{symbol}}"]} must be bound; sending
+        # the literal template makes services reject (or worse, accept) garbage.
+        return {
+            "ok": False,
+            "status": 0,
+            "url": f"{base.rstrip('/')}{filled}",
+            "body": {},
+            "error": {
+                "error": "unresolved_body_placeholder",
+                "paths": nested[:10],
+                "detail": "request body contains {{var}} with no value (capture / variable / dataset)",
+            },
+            "html_response": False,
+            "path": filled,
+            "request_body": None,
+            "request_params": params,
+        }
     url = f"{base.rstrip('/')}{filled}"
     with httpx.Client(timeout=45.0) as client:
         resp = client.request(
@@ -386,16 +499,27 @@ def _raw_http_call(
             params=params,
             json=json_body if json_body is not None else None,
         )
+    html = looks_like_html(resp.headers.get("content-type"), resp.text)
     try:
         body = resp.json()
     except Exception:  # noqa: BLE001
         body = {"raw": resp.text[:500]}
+    ok = resp.is_success and not html
     return {
-        "ok": 200 <= resp.status_code < 300,
+        "ok": ok,
         "status": resp.status_code,
         "url": str(resp.request.url),
         "body": body,
-        "error": None if resp.is_success else body,
+        "error": (
+            None
+            if ok
+            else (
+                {"error": "html_response", "detail": "2xx reply is an HTML page, not an API response (route not served by the service)"}
+                if html and resp.is_success
+                else body
+            )
+        ),
+        "html_response": html,
         "path": filled,
         "request_body": json_body,
         "request_params": params,
@@ -446,7 +570,8 @@ def _request_envelope(
         "url": url,
         "path": path,
         "headers": _redact_headers(headers),
-        "body": _redact_body(body) if body else None,
+        "body": _redact_body(body) if body and (method or "GET").upper() not in {"GET", "HEAD", "DELETE"} else None,
+        "query": _redact_body(body) if body and (method or "GET").upper() in {"GET", "HEAD", "DELETE"} else None,
     }
 
 
@@ -527,9 +652,14 @@ def _subscription_request(
     path_hint: str,
     method: str,
     headers: dict[str, str],
+    args: dict[str, Any] | None = None,
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Hit public gateway subscription routes; health falls back when /health 404."""
     import httpx
+
+    path_hint, path_query = _split_path_query(str(path_hint or ""), variables)
+    args = {**path_query, **(args or {})}
 
     sid_l = step_id.lower()
     label_l = (label or "").lower()
@@ -572,16 +702,26 @@ def _subscription_request(
             "path": "/subscriptions/health",
         }
 
-    if "plan" in hint:
+    explicit = str(path_hint or "").strip()
+    if explicit and not explicit.startswith("/"):
+        explicit = "/" + explicit
+    explicit_l = explicit.lower()
+    if explicit and any(
+        seg in explicit_l for seg in ("/referral", "/usage", "/internal", "/checkout", "/webhook")
+    ):
+        # Explicit sub-resource routes must never collapse into /me or /plans.
+        path = explicit if "/subscriptions" in explicit else "/subscriptions" + explicit
+        url = f"{host}{path}"
+    elif "plan" in hint:
         url = f"{host}/subscriptions/plans"
         path = "/subscriptions/plans"
-    elif "me" in hint or "current" in hint:
+    elif explicit_l.rstrip("/").endswith("/me") or "current" in hint or (
+        "me" in hint and "referral" not in hint
+    ):
         url = f"{host}/subscriptions/me"
         path = "/subscriptions/me"
     else:
-        p = str(path_hint or "/").strip()
-        if not p.startswith("/"):
-            p = "/" + p
+        p = explicit or "/"
         url = (
             f"{host}/subscriptions{p}"
             if "/subscriptions" not in p
@@ -589,19 +729,29 @@ def _subscription_request(
         )
         path = p
 
+    # Fill {param} path tokens from bindings, send the rest as GET query params.
+    path, leftover = _fill_path_template(path, {**(variables or {}), **args})
+    url = f"{host}{path}" if url.startswith(host) else url
+    leftover = {k: v for k, v in leftover.items() if k in args and v is not None}
+    q_params = leftover or None if method.upper() in {"GET", "HEAD", "DELETE"} else None
+
     with httpx.Client(timeout=45.0) as client:
-        resp = client.request(method.upper(), url, headers=headers)
+        resp = client.request(method.upper(), url, headers=headers, params=q_params)
+    html = looks_like_html(resp.headers.get("content-type"), resp.text)
     try:
         body = resp.json()
     except Exception:  # noqa: BLE001
         body = {"raw": resp.text[:500]}
+    ok = resp.is_success and not html
     return {
-        "ok": 200 <= resp.status_code < 300,
+        "ok": ok,
         "status": resp.status_code,
-        "url": url,
+        "url": str(resp.request.url),
         "body": body,
-        "error": None if resp.is_success else body,
+        "error": None if ok else body,
+        "html_response": html,
         "path": path,
+        "request_params": q_params,
     }
 
 
@@ -739,7 +889,13 @@ def _run_sync(execution_id: str) -> None:
             "label": "Manual Trigger",
         },
     )
-    passed += 1
+    # The start marker is not a tested step: it must not inflate ``passed``.
+
+    ui_group_of: dict[str, list[dict[str, Any]]] = {}
+    for _g in ui_groups(ordered):
+        for _n in _g:
+            ui_group_of[str(_n["id"])] = _g
+    ui_results: dict[str, dict[str, Any]] = {}
 
     for node in ordered:
         if ex_store.stop_requested(execution_id):
@@ -758,7 +914,7 @@ def _run_sync(execution_id: str) -> None:
         step_id = nid.split("::")[-1]
         step = dict(node)
         step["id"] = step_id
-        kind = str(node.get("kind") or "call_tool")
+        kind = runtime_kind(node.get("kind"))
 
         ex_store.append_event(
             execution_id,
@@ -775,7 +931,7 @@ def _run_sync(execution_id: str) -> None:
 
         # Graph-only start node — always succeeds (UI click / Run starts the flow).
         if kind == "manual_trigger" or nid == MANUAL_TRIGGER_ID:
-            passed += 1
+            # Start marker only: it is not a tested step and must not inflate "passed".
             ex_store.append_event(
                 execution_id,
                 {
@@ -785,6 +941,52 @@ def _run_sync(execution_id: str) -> None:
                     "http_status": None,
                     "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
                     "label": "Manual Trigger",
+                },
+            )
+            continue
+
+        if is_ui_kind(kind) or kind == "subflow":
+            if kind == "subflow":
+                res = {
+                    "status": "fail",
+                    "error": "subflow execution is not implemented yet",
+                    "duration_ms": 0,
+                    "scope": "node",
+                }
+            else:
+                if nid not in ui_results:
+                    from specs.flows.ui_executor import run_ui_group_sync
+
+                    ui_results.update(
+                        run_ui_group_sync(
+                            ui_group_of[nid], doc=doc, variables=merged_vars
+                        )
+                    )
+                res = ui_results[nid]
+            status = res["status"]
+            if status == "fail" and optional:
+                status = "skipped"
+            elif status == "fail":
+                failures.append(nid)
+            else:
+                passed += 1
+            ex_store.append_event(
+                execution_id,
+                {
+                    "type": "node_finished",
+                    "node_id": nid,
+                    "kind": kind,
+                    "status": status,
+                    "http_status": None,
+                    "duration_ms": res.get("duration_ms") or round(
+                        (time.perf_counter() - t0) * 1000, 1
+                    ),
+                    "error": res.get("error"),
+                    "evidence_scope": res.get("scope"),
+                    "ui_test_id": res.get("test_id"),
+                    "screenshot_url": res.get("screenshot_url"),
+                    "trace": (res.get("traces") or [None])[0],
+                    "label": node.get("label") or step_id,
                 },
             )
             continue
@@ -825,9 +1027,10 @@ def _run_sync(execution_id: str) -> None:
                 pin_ver_i = int(pin_ver) if pin_ver is not None else None
             except (TypeError, ValueError):
                 pin_ver_i = None
-            args = _merge_payload_set_into_args(
-                node, args, doc=doc, payload_set_version=pin_ver_i
-            )
+            if not node.get("no_payload_defaults"):
+                args = _merge_payload_set_into_args(
+                    node, args, doc=doc, payload_set_version=pin_ver_i
+                )
             body_override = node.get("body_override")
             args = _merge_body_override(args, body_override, merged_vars)
             # bind_query / bind_path / path_params win over payload defaults so
@@ -948,6 +1151,8 @@ def _run_sync(execution_id: str) -> None:
                     path_hint=str(path or ""),
                     method=method,
                     headers=headers,
+                    args=args,
+                    variables=merged_vars,
                 )
                 path = str(out.get("path") or path)
             elif kind == "raw_http" or not tool:
@@ -959,6 +1164,7 @@ def _run_sync(execution_id: str) -> None:
                     path=str(path),
                     headers=headers,
                     args=args,
+                    variables=merged_vars,
                 )
                 path = str(out.get("path") or path)
             else:
@@ -971,6 +1177,9 @@ def _run_sync(execution_id: str) -> None:
                 ok = http in {int(x) for x in expect}
             else:
                 ok = bool(out.get("ok"))
+            if out.get("html_response") and not node.get("allow_html") and 200 <= http < 400:
+                ok = False
+                out = {**out, "error": {"error": "html_response", "detail": "HTML page returned instead of an API response"}}
             body = out.get("body")
             if node.get("capture_tokens") and ok and isinstance(body, dict):
                 access_token = (
@@ -1144,7 +1353,7 @@ def _invoke_single_node(
     step_id = nid.split("::")[-1]
     step = dict(node)
     step["id"] = step_id
-    kind = str(node.get("kind") or "call_tool")
+    kind = runtime_kind(node.get("kind"))
     svc = str(node.get("service") or "")
     tool = _resolve_tool(tools, step)
 
@@ -1163,9 +1372,10 @@ def _invoke_single_node(
                 user = str(vv)
             if key == "password":
                 password = str(vv)
-    args = _merge_payload_set_into_args(
-        node, args, doc=doc, payload_set_version=payload_set_version
-    )
+    if not node.get("no_payload_defaults"):
+        args = _merge_payload_set_into_args(
+            node, args, doc=doc, payload_set_version=payload_set_version
+        )
     body_override = node.get("body_override")
     args = _merge_body_override(args, body_override, merged_vars)
     args = _apply_bindings(node, args, merged_vars)
@@ -1253,6 +1463,8 @@ def _invoke_single_node(
                 path_hint=str(path or ""),
                 method=method,
                 headers=headers,
+                args=args,
+                variables=merged_vars,
             )
             path = str(out.get("path") or path)
         elif kind == "raw_http" or not tool:
@@ -1264,6 +1476,7 @@ def _invoke_single_node(
                 path=str(path),
                 headers=headers,
                 args=args,
+                variables=merged_vars,
             )
             path = str(out.get("path") or path)
         else:
@@ -1276,6 +1489,9 @@ def _invoke_single_node(
             ok = http in {int(x) for x in expect}
         else:
             ok = bool(out.get("ok"))
+        if out.get("html_response") and not node.get("allow_html") and 200 <= http < 400:
+            ok = False
+            out = {**out, "error": {"error": "html_response", "detail": "HTML page returned instead of an API response"}}
         body = out.get("body")
         token_out = token
         if node.get("capture_tokens") and ok and isinstance(body, dict):
@@ -1345,7 +1561,7 @@ def quick_test_node(
     node = _find_node(doc, node_id)
     if not node:
         raise ValueError(f"node not found: {node_id}")
-    kind = str(node.get("kind") or "call_tool")
+    kind = runtime_kind(node.get("kind"))
     if kind == "manual_trigger" or str(node.get("id")) == MANUAL_TRIGGER_ID:
         return {
             "ok": True,
@@ -1355,6 +1571,22 @@ def quick_test_node(
             "request": None,
             "response": {"note": "Manual Trigger — use Run for full flow"},
             "error": None,
+            "node_id": node_id,
+            "flow_id": flow_id,
+            "env": env_n,
+        }
+    if is_ui_kind(kind) or kind == "subflow":
+        return {
+            "ok": False,
+            "status": "fail",
+            "http_status": None,
+            "duration_ms": 0,
+            "request": None,
+            "response": None,
+            "error": (
+                "quick-test is not available for browser/subflow nodes: "
+                "ui-test-agent runs whole profiles; run the flow instead"
+            ),
             "node_id": node_id,
             "flow_id": flow_id,
             "env": env_n,
