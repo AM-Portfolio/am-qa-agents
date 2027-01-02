@@ -154,3 +154,46 @@ async def test_obs_logs_skip_env(monkeypatch: pytest.MonkeyPatch):
     out = await fetch_obs_logs(trace_id="abcd")
     assert out["available"] is False
     assert out["reason"] == "observe_skipped"
+
+
+def test_service_scoped_links(cred_tmpdir):
+    import json
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    cs.upsert_credential(
+        id="cred_graf3",
+        name="Grafana",
+        kind="grafana_token",
+        env="dev",
+        app_id="grafana",
+        base_url="https://grafana.example.test",
+        token="t",
+    )
+    kw = dict(
+        service="am-parser",
+        environment="dev",
+        env="dev",
+        started_at="2026-01-01T00:00:00Z",
+        finished_at="2026-01-01T00:05:00Z",
+    )
+    obs = gl.build_observability_resources(
+        run_id="run1", trace_id="qa-own-trace", correlation_id="qa-corr", **kw
+    )
+
+    def pane(url):
+        q = parse_qs(urlparse(url).query)
+        return json.loads(unquote(q["panes"][0]))
+
+    loki = next(iter(pane(obs["grafana_loki_explore_url"]).values()))
+    assert loki["queries"][0]["expr"] == '{app=~"am-parser.*"}'
+    tempo = next(iter(pane(obs["grafana_tempo_explore_url"]).values()))
+    assert tempo["queries"][0]["query"] == '{ resource.service.name =~ "am-parser.*" }'
+    prom = next(iter(pane(obs["prometheus_explore_url"]).values()))
+    assert 'pod=~"am-parser.*"' in prom["queries"][0]["expr"]
+    dash = obs["grafana_dashboard_url"]
+    assert "var-service=am-parser" in dash and "var-environment=dev" in dash
+    assert "var-run_id=run1" in dash
+
+    # service alone (no trace id) still yields Loki/Tempo links
+    bare = gl.build_observability_resources(run_id="r2", **kw)
+    assert bare["grafana_loki_explore_url"] and bare["grafana_tempo_explore_url"]

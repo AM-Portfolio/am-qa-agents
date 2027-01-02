@@ -32,6 +32,20 @@ def _grafana_base(*, env: str | None = None) -> str:
         return (settings.grafana_public_url or "").rstrip("/")
 
 
+def _svc_regex(service: str | None) -> str:
+    """Regex matching a service's pods/apps (e.g. am-parser -> am-parser.*)."""
+    svc = (service or "").strip()
+    if not svc:
+        return ""
+    import re
+
+    return re.escape(svc).replace("\\-", "-") + ".*"
+
+
+def _env_label(name: str, default: str) -> str:
+    return (os.getenv(name) or default).strip() or default
+
+
 def _range_ms(
     started_at: str | None,
     finished_at: str | None,
@@ -85,10 +99,12 @@ def grafana_tempo_explore_url(
     started_at: str | None = None,
     finished_at: str | None = None,
     env: str | None = None,
+    service: str | None = None,
 ) -> str:
-    """Grafana Explore → Tempo TraceQL by OTEL trace id."""
+    """Grafana Explore → Tempo. Scoped to the service when given, else by trace id."""
     tid = (trace_id or "").strip()
-    if not tid:
+    svc = (service or "").strip()
+    if not tid and not svc:
         return ""
     base = _grafana_base(env=env)
     if not base:
@@ -96,6 +112,11 @@ def grafana_tempo_explore_url(
     uid = (os.getenv("GRAFANA_TEMPO_DATASOURCE_UID") or "tempo").strip() or "tempo"
     org = (os.getenv("GRAFANA_ORG_ID") or "1").strip() or "1"
     from_ms, to_ms = _range_ms(started_at, finished_at)
+    if svc:
+        attr = _env_label("GRAFANA_TEMPO_SERVICE_ATTR", "resource.service.name")
+        tq = f'{{ {attr} =~ "{_svc_regex(svc)}" }}'
+    else:
+        tq = tid
     panes = {
         "trace": {
             "datasource": uid,
@@ -104,7 +125,7 @@ def grafana_tempo_explore_url(
                     "refId": "A",
                     "datasource": {"type": "tempo", "uid": uid},
                     "queryType": "traceql",
-                    "query": tid,
+                    "query": tq,
                 }
             ],
             "range": {"from": str(from_ms), "to": str(to_ms)},
@@ -121,10 +142,12 @@ def grafana_loki_explore_url(
     started_at: str | None = None,
     finished_at: str | None = None,
     env: str | None = None,
+    service: str | None = None,
 ) -> str:
-    """Grafana Explore → Loki LogQL containing trace/correlation id."""
+    """Grafana Explore → Loki. Scoped to the service's logs when given, else by trace id."""
     needle = (trace_id or correlation_id or "").strip()
-    if not needle:
+    svc = (service or "").strip()
+    if not needle and not svc:
         return ""
     base = _grafana_base(env=env)
     if not base:
@@ -133,8 +156,12 @@ def grafana_loki_explore_url(
     org = (os.getenv("GRAFANA_ORG_ID") or "1").strip() or "1"
     from_ms, to_ms = _range_ms(started_at, finished_at)
     # Escape backslash and double-quote for LogQL string literal.
-    safe = needle.replace("\\", "\\\\").replace('"', '\\"')
-    expr = f'{{job=~".+"}} |= "{safe}"'
+    if svc:
+        label = _env_label("GRAFANA_LOKI_SERVICE_LABEL", "app")
+        expr = f'{{{label}=~"{_svc_regex(svc)}"}}'
+    else:
+        safe = needle.replace("\\", "\\\\").replace('"', '\\"')
+        expr = f'{{job=~".+"}} |= "{safe}"'
     panes = {
         "logs": {
             "datasource": uid,
@@ -178,13 +205,15 @@ def prometheus_explore_url(
     uid = (os.getenv("GRAFANA_PROM_DATASOURCE_UID") or "prometheus").strip() or "prometheus"
     org = (os.getenv("GRAFANA_ORG_ID") or "1").strip() or "1"
     from_ms, to_ms = _range_ms(started_at, finished_at)
-    svc = (service or "").strip() or ".*"
-    env_l = (environment or env or "").strip() or ".*"
-    expr = (
-        f'up{{service=~"{svc}",environment=~"{env_l}"}}'
-        if svc != ".*" or env_l != ".*"
-        else "up"
-    )
+    svc_raw = (service or "").strip()
+    if svc_raw:
+        # Per-pod CPU of the service's pods (cAdvisor; standard namespace/pod labels).
+        expr = (
+            'sum by (pod) (rate(container_cpu_usage_seconds_total{'
+            f'pod=~"{_svc_regex(svc_raw)}",container!=""}}[5m]))'
+        )
+    else:
+        expr = "up"
     panes = {
         "prom": {
             "datasource": uid,
@@ -254,6 +283,7 @@ def build_observability_resources(
         "grafana_embed_url": embed or None,
         "grafana_loki_explore_url": grafana_loki_explore_url(
             trace_id,
+            service=service,
             correlation_id=correlation_id,
             started_at=started_at,
             finished_at=finished_at,
@@ -262,6 +292,7 @@ def build_observability_resources(
         or None,
         "grafana_tempo_explore_url": grafana_tempo_explore_url(
             trace_id,
+            service=service,
             started_at=started_at,
             finished_at=finished_at,
             env=env_n,
