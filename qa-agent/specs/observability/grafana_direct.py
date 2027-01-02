@@ -21,6 +21,7 @@ from typing import Any
 
 SCHEMA = "observability_evidence/v1"
 SOURCE = "grafana-datasource-proxy"
+SOURCE_DIRECT = "prometheus-loki-read-api"
 
 _SECRET_RE = re.compile(
     r"(?i)(authorization|bearer|token|secret|password|passwd|api[_-]?key|cookie)"
@@ -77,15 +78,26 @@ class GrafanaDirect:
             resolve_grafana_base,
         )
 
+        from specs.security.credential_store import resolve_prometheus_base
+
         self.base = resolve_grafana_base(env=environment)
         rec = resolve_app_credential("grafana", env=environment) or {}
         self._token = str(rec.get("token") or "").strip()
+        # Direct read-only query endpoints (non-secret, configured per env).
+        self.prom_base = resolve_prometheus_base(env=environment)
+        self.loki_base = (os.getenv("LOKI_URL") or "").strip().rstrip("/")
         self.timeout = timeout
         self._uids: dict[str, str] = {}
 
     @property
     def configured(self) -> bool:
-        return bool(self.base and self._token)
+        return bool(self.prom_base or self.loki_base or (self.base and self._token))
+
+    @property
+    def source(self) -> str:
+        if self.prom_base or self.loki_base:
+            return SOURCE_DIRECT
+        return SOURCE
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
@@ -99,6 +111,15 @@ class GrafanaDirect:
             )
         if resp.status_code >= 400:
             raise RuntimeError(f"grafana_http_{resp.status_code}")
+        return resp.json()
+
+    async def _get_abs(self, url: str, params: dict[str, Any]) -> Any:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as c:
+            resp = await c.get(url, params=params, headers={"Accept": "application/json"})
+        if resp.status_code >= 400:
+            raise RuntimeError(f"http_{resp.status_code}")
         return resp.json()
 
     async def datasource_uid(self, kind: str) -> str:
@@ -121,11 +142,14 @@ class GrafanaDirect:
         return kind
 
     async def prom_instant(self, query: str, at: float) -> list[dict[str, Any]]:
-        uid = await self.datasource_uid("prometheus")
-        data = await self._get(
-            f"/api/datasources/proxy/uid/{uid}/api/v1/query",
-            {"query": query, "time": f"{at:.3f}"},
-        )
+        params = {"query": query, "time": f"{at:.3f}"}
+        if self.prom_base:
+            data = await self._get_abs(f"{self.prom_base}/api/v1/query", params)
+        else:
+            uid = await self.datasource_uid("prometheus")
+            data = await self._get(
+                f"/api/datasources/proxy/uid/{uid}/api/v1/query", params
+            )
         if data.get("status") != "success":
             raise RuntimeError("prometheus_query_failed")
         return list((data.get("data") or {}).get("result") or [])
@@ -133,17 +157,22 @@ class GrafanaDirect:
     async def loki_range(
         self, query: str, start: float, end: float, limit: int
     ) -> list[dict[str, Any]]:
-        uid = await self.datasource_uid("loki")
-        data = await self._get(
-            f"/api/datasources/proxy/uid/{uid}/loki/api/v1/query_range",
-            {
-                "query": query,
-                "start": str(int(start * 1e9)),
-                "end": str(int(end * 1e9)),
-                "limit": str(limit),
-                "direction": "backward",
-            },
-        )
+        params = {
+            "query": query,
+            "start": str(int(start * 1e9)),
+            "end": str(int(end * 1e9)),
+            "limit": str(limit),
+            "direction": "backward",
+        }
+        if self.loki_base:
+            data = await self._get_abs(
+                f"{self.loki_base}/loki/api/v1/query_range", params
+            )
+        else:
+            uid = await self.datasource_uid("loki")
+            data = await self._get(
+                f"/api/datasources/proxy/uid/{uid}/loki/api/v1/query_range", params
+            )
         if data.get("status") != "success":
             raise RuntimeError("loki_query_failed")
         return list((data.get("data") or {}).get("result") or [])
@@ -237,9 +266,10 @@ async def collect_workload_evidence(
         return finish("missing")
 
     client = client or GrafanaDirect(environment=environment)
+    coll["source"] = getattr(client, "source", SOURCE)
     if not client.configured:
-        coll["errors"].append("grafana_not_connected")
-        evidence["missing_signals"] = ["grafana"]
+        coll["errors"].append("observability_source_not_configured")
+        evidence["missing_signals"] = ["metrics_source"]
         return finish("missing")
 
     window_s = max(60, int(end - start))
@@ -326,7 +356,7 @@ async def collect_workload_evidence(
 def _loki_selectors(service: str, environment: str | None) -> list[str]:
     svc = service_regex(service)
     ns = namespace_regex(environment)
-    label = (os.getenv("GRAFANA_LOKI_SERVICE_LABEL") or "app").strip() or "app"
+    label = (os.getenv("GRAFANA_LOKI_SERVICE_LABEL") or "application").strip() or "application"
     return [
         f'{{{label}=~"{svc}",namespace=~"{ns}"}}',
         f'{{pod=~"{svc}",namespace=~"{ns}"}}',
@@ -351,7 +381,7 @@ async def fetch_service_logs(
         return {"available": False, "reason": "run_scope_incomplete", "lines": [], "count": 0}
     client = client or GrafanaDirect(environment=environment)
     if not client.configured:
-        return {"available": False, "reason": "grafana_not_connected", "lines": [], "count": 0}
+        return {"available": False, "reason": "observability_source_not_configured", "lines": [], "count": 0}
     # Small padding: pods log slightly before/after the k6 window.
     start, end = start - 5, end + 30
     last_reason = "no_log_streams"
@@ -383,7 +413,7 @@ async def fetch_service_logs(
                 "scope": "service",
                 "service": service,
                 "query": selector,
-                "via": SOURCE,
+                "via": getattr(client, "source", SOURCE),
                 "window": {"start": _iso(start), "end": _iso(end)},
                 "lines": lines,
                 "count": len(lines),

@@ -118,6 +118,10 @@ env:
   QA_AGENT_SKIP_OBSERVE: "false"
   QA_AGENT_OBSERVE_FORCE_TEMPLATE: "false"
   TOOL_AGENT_BASE_URL: "http://am-tool-agent-dev.am-agents-dev.svc.cluster.local:8141"
+  # Read-only query APIs used for run-scoped workload metrics and service logs
+  # (Alloy remote-writes dev container metrics / logs here). No credentials.
+  PROMETHEUS_URL: "https://prometheus.asrax.in"
+  LOKI_URL: "https://loki.asrax.in"
 
 # Durable DATA_DIR on dev: authored flows, credentials, schedules and payload sets
 # are JSON files under DATA_DIR (not in Postgres), so without a volume every restart

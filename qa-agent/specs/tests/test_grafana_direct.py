@@ -61,7 +61,7 @@ async def test_evidence_values_and_scoping():
     assert {p["name"] for p in w["pods"]} == {"am-parser-1", "am-parser-2"}
     assert all('pod=~"am-parser.*"' in q or 'deployment=~"am-parser.*"' in q for q in fc.queries)
     assert all('namespace=~".*-dev"' in q for q in fc.queries)
-    assert ev["collection"]["source"] == gd.SOURCE
+    assert ev["collection"]["source"] == gd.SOURCE  # FakeClient has no .source
     assert ev["windows"]["run"]["seconds"] == 43
 
 
@@ -113,7 +113,7 @@ def test_service_regex_escapes():
 
 @pytest.mark.asyncio
 async def test_service_logs_fall_through_selectors():
-    sel = '{app=~"am-parser.*"'
+    sel = '{application=~"am-parser.*"'
     fc = FakeClient(loki={sel: [{"stream": {"pod": "p"}, "values": [["2", "token=abcdef12 hi"], ["1", "first"]]}]})
     out = await gd.fetch_service_logs(
         service="am-parser", environment="dev", started_at=START,
