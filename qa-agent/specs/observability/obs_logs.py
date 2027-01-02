@@ -21,6 +21,55 @@ async def fetch_obs_logs(
     started_at: str | None = None,
     finished_at: str | None = None,
     limit: int = 100,
+    service: str | None = None,
+    environment: str | None = None,
+) -> dict[str, Any]:
+    """Trace-scoped logs via tool-agent; service/window-scoped Grafana fallback."""
+    out = await _fetch_via_tool_agent(
+        trace_id=trace_id,
+        correlation_id=correlation_id,
+        started_at=started_at,
+        finished_at=finished_at,
+        limit=limit,
+    )
+    if out.get("available") and out.get("count"):
+        out["scope"] = "trace"
+        return out
+    if out.get("reason") in {"no_trace_id", "observe_skipped"} and not service:
+        return out
+    if os.getenv("QA_AGENT_SKIP_OBSERVE", "").strip().lower() in {"1", "true", "yes"}:
+        return out
+    if not service:
+        return out
+    from specs.observability.grafana_direct import fetch_service_logs
+
+    fallback = await fetch_service_logs(
+        service=service,
+        environment=environment,
+        started_at=started_at,
+        finished_at=finished_at,
+        limit=limit,
+    )
+    fallback["trace_id"] = (trace_id or "").strip() or None
+    fallback["correlation_id"] = (correlation_id or "").strip() or None
+    if fallback.get("available"):
+        fallback["tool_agent_reason"] = out.get("reason")
+        return fallback
+    # Keep both reasons so the UI can say exactly why nothing was shown.
+    out["reason"] = (
+        f"tool_agent:{out.get('reason') or 'no_lines'}; "
+        f"grafana:{fallback.get('reason')}"
+    )
+    return out
+
+
+async def _fetch_via_tool_agent(
+    *,
+    trace_id: str | None = None,
+    correlation_id: str | None = None,
+    started_at: str | None = None,
+    finished_at: str | None = None,
+    limit: int = 100,
 ) -> dict[str, Any]:
     tid = (trace_id or "").strip()
     cid = (correlation_id or "").strip()

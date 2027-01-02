@@ -948,6 +948,12 @@ async def api_get_run(run_id: str) -> dict:
         attach_obs_to_row(row)
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from specs.observability.grafana_direct import ensure_run_evidence
+
+        await ensure_run_evidence(row)
+    except Exception:  # noqa: BLE001
+        pass
     if row.get("api_pass_count") is None or row.get("api_fail_count") is None:
         counts = api_outcome_counts(row.get("api_summary"))
         row.setdefault("api_pass_count", counts["api_pass_count"])
@@ -1099,6 +1105,8 @@ async def api_run_obs_logs(
         started_at=row.get("started_at"),
         finished_at=row.get("finished_at"),
         limit=limit,
+        service=row.get("service"),
+        environment=row.get("environment"),
     )
     out["run_id"] = run_id
     return out

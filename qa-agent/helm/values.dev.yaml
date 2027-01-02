@@ -55,10 +55,7 @@ vault:
         QA_PORTAL_ALLOW_ANY_CENTRAL_USER: "QA_PORTAL_ALLOW_ANY_CENTRAL_USER"
         QA_PORTAL_PROVISIONING_ENABLED: "QA_PORTAL_PROVISIONING_ENABLED"
         FIN_AGENT_BASE_URL: "FIN_AGENT_BASE_URL"
-        TOOL_AGENT_BASE_URL: "TOOL_AGENT_BASE_URL"
         GNX_MCP_URL: "GNX_MCP_URL"
-        QA_AGENT_SKIP_OBSERVE: "QA_AGENT_SKIP_OBSERVE"
-        QA_AGENT_OBSERVE_FORCE_TEMPLATE: "QA_AGENT_OBSERVE_FORCE_TEMPLATE"
         KEYCLOAK_TOKEN_URL: "KEYCLOAK_TOKEN_URL"
         OIDC_TOKEN_URL: "OIDC_TOKEN_URL"
         OIDC_ISSUER: "OIDC_ISSUER"
@@ -113,6 +110,14 @@ env:
   QA_AGENT_WORKER_ENABLED: "1"
   TEMPORAL_TASK_QUEUE: "qa-agent-release-dev-v1"
   SPT_PORTAL_FLUTTER: "false"
+  # Keep runtime registrations aligned with the ConfigMap mounted below.
+  SPT_CATALOG_EXTERNAL: "/catalog-external"
+  # Observability: non-secret, owned here (were Vault-mapped with skip=true /
+  # template=true and a tool-agent URL in the wrong namespace, so logs and
+  # metrics were never queried). The tool-agent Service lives in am-agents-dev.
+  QA_AGENT_SKIP_OBSERVE: "false"
+  QA_AGENT_OBSERVE_FORCE_TEMPLATE: "false"
+  TOOL_AGENT_BASE_URL: "http://am-tool-agent-dev.am-agents-dev.svc.cluster.local:8141"
 
 # Durable DATA_DIR on dev: authored flows, credentials, schedules and payload sets
 # are JSON files under DATA_DIR (not in Postgres), so without a volume every restart
